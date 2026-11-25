@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, globalShortcut, powerMonitor, screen, clip
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { askMind, mockReply, provider, resolveMind, onLateReply } from './lib/minds.js';
+import { askMind, mockReply, provider, resolveMind, onLateReply, askDrawingMind } from './lib/minds.js';
 import { createBrain, fmtTime, parseTags } from './lib/brain.js';
 import { createGoogle } from './lib/google.js';
 import { createWinWatch } from './lib/winwatch.js';
@@ -13,7 +13,7 @@ import { createMusic } from './lib/music.js';
 import { relayStream } from './lib/streamproxy.js';
 import { createHabits } from './lib/habits.js';
 import { parseDream, dreamPrompt, dreamFormatPart } from './lib/dreamspec.js';
-import { createEvolution, evolutionPrompt, parseEvolution, ideasMarkdown, GAMES as EVO_GAMES, blindboxPrompt, parseBlindbox, localBlindbox, RARITY } from './lib/evolution.js';
+import { createEvolution, evolutionPrompt, parseEvolution, ideasMarkdown, GAMES as EVO_GAMES, blindboxPrompt, parseBlindbox, localBlindbox, RARITY, costumeBriefPrompt, parseCostumeBrief, costumeImagePrompt, costumeDrawMessage } from './lib/evolution.js';
 await import('./renderer/arcade-design.js');                      // the arcade's twists, so weekly quests only use real ones
 const TWISTS = globalThis.ArcadeDesign.TWISTS;
 import http from 'node:http';
@@ -150,9 +150,14 @@ ipcMain.on('walk', (e, { dx, peek }) => {
     }
   }, 16);
 });
+let lastHeard = 0;
+const recentReplies = [];                                          // replies already delivered (so a late copy isn't spoken twice)
+const replyKey = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
 onLateReply((alias, text) => {
   if (!/minds-buddy-buddy$/.test(alias)) return;
-  const p = parseTags(text); log('late answer:', p.text.slice(0, 100));
+  const p = parseTags(text);
+  if (recentReplies.some(r => r.k === replyKey(p.text) && Date.now() - r.t < 15 * 60000)) { log('late answer already delivered, not repeating it'); return; }
+  recentReplies.push({ k: replyKey(p.text), t: Date.now() }); log('late answer:', p.text.slice(0, 100));
   toUI('late-answer', { text: p.text, mood: p.mood || 'excited', action: p.action || 'jump', scene: p.scene, show: p.show, fx: p.fx });
 });
 let lastSaid = Date.now();
@@ -169,6 +174,7 @@ app.whenReady().then(async () => {
   timers.push(setInterval(() => alive() && tick().catch(e => log('tick failed:', e.message)), 5000));
   if (false) { settings.announceAsked = true; writeJson('settings', settings);   // first time: let her choose the announcement voice
     setTimeout(() => { if (!alive()) return; toUI('say', { text: 'New trick! I now make free announcements with a Windows voice. Pick the one you like!', mood: 'excited', action: 'jump', silent: true }); openVoicePicker(); }, 12000); }
+  timers.push(setInterval(() => alive() && designCostume().catch(() => {}), 6 * 3600_000)); setTimeout(() => alive() && designCostume().catch(() => {}), 180_000);   // weekly costume, only when the collection runs low
   timers.push(setInterval(() => alive() && meetingCheck(), 60_000)); setTimeout(() => alive() && meetingCheck(), 8000);
   timers.push(setInterval(() => alive() && eyes(), 90));
   if (provider() !== 'mock') resolveMind().then(m => { mindName = m.name; toUI('info', info()); log('Mind:', m.name || m.mindId); })
@@ -181,7 +187,7 @@ app.on('second-instance', () => win?.showInactive());
 
 function info(){
   return { name: mindName || 'Buddy', provider: provider(), voice: VOICE() || null, ears: !!VOICE(), google: google.connected(), googleReady: google.configured(),
-    quiet, handsfree, scale, announce: settings.announce || null, sounds: settings.sounds !== false, dreams: settings.dreams !== false, dogName: E.DOG_NAME || settings.dogName || '', offRecord: timeline.paused(), dimAfterMin: Number(E.DIM_AFTER_MINUTES ?? 2), dimOpacity: Number(E.DIM_OPACITY ?? .35), idleMin: IDLE_MIN, hadEnv, windows: winwatch.available };
+    quiet, handsfree, scale, voiceOff: !!settings.voiceOff, announce: settings.announce || null, sounds: settings.sounds !== false, dreams: settings.dreams !== false, dogName: E.DOG_NAME || settings.dogName || '', offRecord: timeline.paused(), dimAfterMin: Number(E.DIM_AFTER_MINUTES ?? 2), dimOpacity: Number(E.DIM_OPACITY ?? .35), idleMin: IDLE_MIN, hadEnv, windows: winwatch.available };
 }
 
 // ---------- mouse: click-through except on the buddy ----------
@@ -204,11 +210,22 @@ ipcMain.handle('facts', () => profile.facts.slice(-40));
 ipcMain.handle('ask', async (e, text) => {
   text = String(text || '').trim().slice(0, 2000); if (!text) return null;
   uiStatus.touched = Date.now(); if (!/^\[game helper/.test(text)) initiative.feedback('yes');
-  log('you:', text.slice(0, 100)); const t0 = Date.now(); log('🧠 Mind is thinking… (not listening, no voice until the reply is here)');
+  log('you:', text.slice(0, 100)); habits.talk(text, Date.now() - lastHeard < 5000); const t0 = Date.now(); log('🧠 Mind is thinking… (not listening, no voice until the reply is here)');
+  const quick = inferGame(text); if (quick) { log('🕹️ opening the arcade (she asked):', quick); lastGameName = quick; openArcade(quick); }
   try {
-    const r = await brain.talk(text, { onThinking: (t, mood) => toUI('say', { text: t, mood, interim: true }) });
+    const GN = { bubbles: 'Bubble Pop Battle', space: 'Space Duel', brawl: 'Desk Brawl' };
+    const said = quick ? `${text}\n\n[app note, not from her: the app has ALREADY opened ${GN[quick]} on her screen for you two. Don't say you can't open or press it; just get hyped and trash-talk a little.]` : text;
+    const r = await brain.talk(said, { onThinking: (t, mood) => toUI('say', { text: t, mood, interim: true }) });
+    const gm = !quick && inferGame(text, r.text);
+    if (gm) { log('🕹️ opening the arcade (the Mind agreed to play):', gm.game || 'menu'); if (gm.game) lastGameName = gm.game; openArcade(gm.game); }
+    const CANT = /\b(can'?t|cannot|unable to|not able to|no way (for me )?to)\b[^.!?]{0,60}\b(open|press|switch|turn|start|launch|click|buttons?)\b|tidak bisa (membuka|buka)|nggak bisa (buka|nyalain)/i;
+    if ((quick || gm) && CANT.test(r.text || '')) { const g = { bubbles: 'Bubble Pop Battle', space: 'Space Duel', brawl: 'Desk Brawl' }[quick || gm.game];
+      log('🕹️ the Mind said it could not open the game, but it is open: replacing that line');
+      r.text = pickLine([`${g || 'The arcade'} is up on your screen! Press Start, I'm ready to win 😎`, `Game's on! ${g || 'Pick a game'} and let's go, no mercy!`, `There it is, ${g || 'the arcade'}! Hit Start, I've been practising 🎮`]); }
     if (r.music) musicCommand(r.music);
+    else if (!quick && !gm) { const inf = inferMusic(text, r.text); if (inf) { log('🎵 the Mind said it would play music but sent no music tag, so playing', inf.op, '"' + inf.arg + '"'); openMusic(inf); } }
     log(`buddy (${((Date.now() - t0) / 1000).toFixed(1)} s):`, r.text.slice(0, 100), r.done.length ? JSON.stringify(r.done) : '');
+    recentReplies.push({ k: replyKey(r.text), t: Date.now() }); if (recentReplies.length > 20) recentReplies.shift();
     return r;
   } catch (err){ log('ask failed:', err.message); return { text: friendlyError(err), mood: 'confused', action: 'shrug', done: [], error: true }; }
 });
@@ -233,14 +250,14 @@ const ELEVEN_MOOD = { excited: { stability: .28, style: .75, speed: 1.08 }, happ
 let elevenFallback = false;
 ipcMain.handle('tts', (e, { text, mood }) => ipcTts(text, mood));
 async function ipcTts(text, mood){
-  if (!VOICE() || quiet) return null;
+  if (!VOICE() || quiet || settings.voiceOff) return null;
   try {
     if (VOICE() === 'elevenlabs'){
       log(`🔊 ElevenLabs speaking the reply (${String(text || '').length} characters)`);
       const m = ELEVEN_MOOD[mood] || { stability: .35, style: .6 };   // lively by default
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(ELEVEN_VOICE())}?output_format=mp3_44100_128`, {
         method: 'POST', headers: { 'xi-api-key': E.ELEVENLABS_API_KEY, 'content-type': 'application/json', accept: 'audio/mpeg' },
-        body: JSON.stringify({ text: String(text).slice(0, 1200), model_id: E.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+        body: JSON.stringify({ text: String(text).slice(0, 1200), model_id: settings.ttsModel || E.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
           voice_settings: { stability: m.stability, similarity_boost: .8, style: m.style, use_speaker_boost: true, ...(m.speed ? { speed: m.speed } : {}) } }) });
       if (r.status === 404 && E.ELEVENLABS_VOICE_ID && !elevenFallback){ elevenFallback = true; log(`voice id ${E.ELEVENLABS_VOICE_ID} not found in your ElevenLabs account, using the default voice`); E.ELEVENLABS_VOICE_ID = ''; return ipcTts(text, mood); }
       if (!r.ok) throw new Error('ElevenLabs ' + r.status + ' ' + (await r.text()).slice(0, 160));
@@ -263,6 +280,7 @@ ipcMain.handle('stt', async (e, bytes) => {
       const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': E.ELEVENLABS_API_KEY }, body: fd });
       const j = await r.json(); if (!r.ok) throw new Error(j.detail?.message || j.detail || r.status);
       log(`heard (${Math.round(bytes.length / 1024)} KB, ${((Date.now() - t0) / 1000).toFixed(1)} s):`, String(j.text || '').trim() || '(nothing)');
+      lastHeard = Date.now();
       return { text: String(j.text || '').trim() };
     }
     const fd = new FormData();
@@ -346,13 +364,26 @@ ipcMain.on('menu', (e, pet = {}) => {
     { label: '⌨️ Type to me  (Ctrl+Alt+T)', click: () => { win.focus(); toUI('type'); } },
     { type: 'separator' },
     { label: '🍪 Feed', submenu: [['🍪 Cookie', 'cookie'], ['🍎 Apple', 'apple'], ['🍜 Noodles', 'noodles'], ['☕ Coffee (energy!)', 'coffee'], ['🧋 Boba (party!)', 'boba']].map(([l, id]) => ({ label: l, click: cmd('feed', id) })) },
-    { label: '🎵 Music', submenu: [['📻 Lofi radio', 'radio|lofi'], ['📻 Jazz radio', 'radio|jazz'], ['📻 Indonesian pop radio', 'radio|indonesia pop'], ['📻 Chill radio', 'radio|chillout']].map(([l, c]) => ({ label: l, click: () => musicCommand(c) }))
+    { label: '🎵 Music', submenu: [{ label: '📻 Open the radio player', click: () => openMusic({ op: 'ui' }) }, ...(settings.favStations?.length ? [{ label: '⭐ Play my favourites', click: () => openMusic({ op: 'favs', arg: 0 }) }] : []), { type: 'separator' }].concat([['📻 Lofi radio', 'radio|lofi'], ['📻 Jazz radio', 'radio|jazz'], ['📻 Indonesian pop radio', 'radio|indonesia pop'], ['📻 Chill radio', 'radio|chillout']].map(([l, c]) => ({ label: l, click: () => musicCommand(c) })))
       .concat([{ type: 'separator' }, { label: '⏯ Pause / play', enabled: !!musicWin, click: () => musicCommand('toggle') }, { label: '⏭ Next', enabled: !!musicWin, click: () => musicCommand('next') }, { label: '⏹ Stop music', enabled: !!musicWin, click: () => musicCommand('stop') }, { type: 'separator' }, { label: 'Tip: say "play <song>" or "jazz radio"', enabled: false }]) },
     { label: '🕹️ Arcade (you vs me!)', submenu: [{ label: '🫧 Bubble Pop Battle', click: () => openArcade('bubbles') }, { label: '🚀 Space Duel', click: () => openArcade('space') }, { label: '🥊 Desk Brawl', click: () => openArcade('brawl') }] },
     { label: '🎮 Play', submenu: [['✊ Rock paper scissors', 'rps'], ['🔢 Guess the number', 'guess'], ['❓ Quick quiz', 'quiz'], ['🤔 Would you rather', 'wyr'], ['🙌 High five', 'highfive'], ['💃 Dance', 'dance']].map(([l, id]) => ({ label: l, click: cmd('play', id) })) },
     { label: '🎯 Focus timer', submenu: [...[15, 25, 45, 60].map(m => ({ label: `${m} minutes`, click: cmd('focus', m) })), { type: 'separator' }, { label: 'Stop focus', enabled: !!pet.focusing, click: cmd('focus', 0) }] },
     { label: `📊 My stats  (Lv ${pet.level || 1})`, click: cmd('stats') },
-    { label: '👒 Wardrobe', submenu: [{ label: 'Nothing', type: 'radio', checked: !pet.wearing, click: cmd('wear', null) }, ...wardrobe, ...(colors.length ? [{ type: 'separator' }, { label: 'Headset colour', enabled: false }, ...colors] : []), { type: 'separator' }, { label: pet.nextUnlock || 'Keep caring for me to unlock more!', enabled: false }] },
+    { label: '🎨 Costume studio' + (settings.costumeLab?.pending?.status === 'ready' ? '  (new design to check!)' : ''), click: () => openStudio() },
+    { label: '👒 Wardrobe', submenu: [
+      ...(pet.costumes?.length ? [{ label: 'Costume (a full look)', enabled: false }, { label: '🙂 No costume', type: 'radio', checked: !pet.costume, click: cmd('costume', null) },
+        ...pet.costumes.map(c => ({ label: c.label, type: 'radio', checked: pet.costume === c.id, click: cmd('costume', c.id) })), { type: 'separator' },
+        ...(pet.costume ? [{ label: 'Hats and headsets show when the costume is off', enabled: false }] : [])] : []),
+      ...(pet.faces?.length ? [{ label: 'Face', enabled: false }, { label: '🙂 My own mouth', type: 'radio', checked: !pet.face, click: cmd('face', null) },
+        ...pet.faces.map(a => ({ label: a.label, type: 'radio', checked: pet.face === a.id, click: cmd('face', a.id) })), { type: 'separator' }] : []),
+      { label: 'Hat or accessory', enabled: false }, { label: 'Nothing', type: 'radio', checked: !pet.wearing, click: cmd('wear', null) }, ...wardrobe,
+      ...(pet.headsets?.length ? [{ type: 'separator' }, { label: 'Headset', enabled: false }, { label: '🎧 Classic headset', type: 'radio', checked: !pet.headset, click: cmd('headset', null) },
+        ...pet.headsets.map(h => ({ label: h.label, type: 'radio', checked: pet.headset === h.id, click: cmd('headset', h.id) }))] : []),
+      ...(pet.skins?.length ? [{ type: 'separator' }, { label: 'Skin', enabled: false }, { label: '💙 Classic blue', type: 'radio', checked: !pet.skin, click: cmd('skin', null) },
+        ...pet.skins.map(s => ({ label: s.label, type: 'radio', checked: pet.skin === s.id, click: cmd('skin', s.id) }))] : []), ...(colors.length ? [{ type: 'separator' }, { label: 'Headset colour', enabled: false }, ...colors] : []), { type: 'separator' }, { label: pet.nextUnlock || 'Keep caring for me to unlock more!', enabled: false }] },
+    { label: '😊 Expressions', submenu: [...['shy', 'giggle', 'hide', 'teary', 'beaming'].map(x => ({ label: x[0].toUpperCase() + x.slice(1), click: cmd('expr', x) })),
+      ...(pet.exprs?.length ? [{ type: 'separator' }, { label: 'Unlocked from blind boxes', enabled: false }, ...pet.exprs.map(x => ({ label: '✨ ' + x[0].toUpperCase() + x.slice(1), click: cmd('expr', x) }))] : [{ type: 'separator' }, { label: 'More can come in blind boxes 🎁', enabled: false }])] },
     { label: '📏 Size', submenu: [...Object.entries(SIZES).map(([l, k]) => ({ label: l, type: 'radio', checked: Math.abs(scale - k) < .04, click: () => setScale(k) })), { type: 'separator' }, { label: 'Tip: Ctrl + mouse wheel on me', enabled: false }] },
     { label: '💬 Chattiness', submenu: [...Object.entries(CHATTY).map(([k, l]) => ({ label: l, type: 'radio', checked: (settings.chattiness || 'normal') === k, click: () => setChattiness(k) })),
       { type: 'separator' }, { label: '✨ Say something now!', click: () => initiative.tick({ idle: 30, win: current, force: ['fun', 'followup', 'stuck'][Math.floor(Math.random() * (profile.facts.length ? 2 : 1))] }) }] },
@@ -361,6 +392,12 @@ ipcMain.on('menu', (e, pet = {}) => {
       { label: '✨ Dream something new now (1 Mind message)', enabled: settings.dreams !== false, click: () => dreamNow() },
       { label: '👀 Replay my latest dream', enabled: habits.dreams().length > 0, click: () => toUI('dream-preview', habits.dreams().slice(-1)[0]) },
       { label: `${habits.dreams().length} dreams designed by your Mind so far`, enabled: false }] },
+    { label: '🗣️ Voice', submenu: [
+      { label: 'Voice on: speaks answers and alerts', type: 'radio', checked: !settings.voiceOff, click: () => { settings.voiceOff = false; writeJson('settings', settings); toUI('info', info()); toUI('say', { text: 'Voice on! I\'ll talk again. 🔊', mood: 'happy', silent: true }); } },
+      { label: 'Voice off: everything in chat bubbles (even when you talk to it)', type: 'radio', checked: !!settings.voiceOff, click: () => { settings.voiceOff = true; writeJson('settings', settings); toUI('info', info()); toUI('say', { text: 'Voice off: I\'ll answer in bubbles, even when you talk to me. 🔇', mood: 'calm', silent: true }); } },
+      { type: 'separator' },
+      { label: 'Best quality: Multilingual v2 (1 credit per character)', type: 'radio', checked: (settings.ttsModel || E.ELEVENLABS_MODEL || 'eleven_multilingual_v2') === 'eleven_multilingual_v2', click: () => { settings.ttsModel = 'eleven_multilingual_v2'; writeJson('settings', settings); log('voice model: multilingual v2'); } },
+      { label: 'Saver: Flash v2.5 (about half the credits)', type: 'radio', checked: (settings.ttsModel || E.ELEVENLABS_MODEL) === 'eleven_flash_v2_5', click: () => { settings.ttsModel = 'eleven_flash_v2_5'; writeJson('settings', settings); log('voice model: flash v2.5'); } }] },
     { label: '🌱 Evolution', submenu: [
       { label: '✨ Evolve now (1 Mind message)', click: () => runEvolution(true) },
       { label: evo.quest() ? `⭐ This week: ${evo.quest().name} (${EVO_GAMES[evo.quest().game]})` : 'No quest right now', enabled: !!evo.quest(), click: () => evo.quest() && openArcade(evo.quest().game) },
@@ -415,11 +452,60 @@ const pageServer = http.createServer((req, res) => {
   try { res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(readFileSync(f)); } catch { res.writeHead(404); res.end(); }
 }).listen(0, '127.0.0.1', () => { pagePort = pageServer.address().port; });
 let musicWin = null, musicQueue = [];
+// "play my favourite channel": the station you saved, else the one you've listened to most
+const FAV = /\b(fav(ou?rite)?s?|favorit|kesukaan|kegemaran|usual|biasa)\b/i;
+let nowPlaying = null;                                              // { kind, title, artist }
+function favourite(kind){
+  if (kind === 'radio' && settings.favStations?.length) return settings.favStations[0].name;
+  if (kind === 'radio' && settings.favStation) return settings.favStation;
+  if (kind === 'yt' && settings.favSong) return settings.favSong;
+  const counts = {}; habits.data.music.filter(m => m.kind === kind && !m.query && m.text).forEach(m => { const k = m.text.split(' – ')[0]; counts[k] = (counts[k] || 0) + 1; });
+  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+}
+function setFavourite(name){
+  const kind = nowPlaying?.kind === 'yt' && !name ? 'yt' : 'radio';
+  const v = String(name || nowPlaying?.title || '').trim().slice(0, 80);
+  if (!v) { toUI('say', { text: 'Play a station first, then tell me "save this as my favourite"!', mood: 'curious', silent: true }); return; }
+  if (kind === 'yt') settings.favSong = v; else { settings.favStation = v; if (nowPlaying?.station && nowPlaying.station.name === v) addFavStation(nowPlaying.station); }
+  writeJson('settings', settings);
+  log('⭐ favourite', kind, '=', v);
+  toUI('say', { text: `Saved! ⭐ "${v}" is your favourite ${kind === 'yt' ? 'song' : 'channel'}. Just say "play my favourite ${kind === 'yt' ? 'song' : 'channel'}".`, mood: 'happy', action: 'ok', silent: true });
+}
+// safety net: "988 FM, firing it now!" with no [music:…] tag still plays
+// ---------- games: open the arcade when she asks to play, even if the Mind only says "let's go" ----------
+let gameTalkAt = 0, lastGameName = null; const pickLine = a => a[Math.floor(Math.random() * a.length)];
+const GAME_RES = [['bubbles', /\bbubble(s| pop)?\b(?! ?tea)|gelembung|balon/i], ['space', /space ?(duel|ship|game|shooter)?|shoot(ing|er)|tembak|pesawat/i], ['brawl', /brawl|\bfight(ing)?\b|berantem|tinju|\bduel\b/i]];
+const gameIn = t => { for (const [g, re] of GAME_RES) if (re.test(String(t || ''))) return g; return null; };
+function inferGame(userText, reply = null){
+  const u = String(userText || ''); if (/^\[/.test(u)) return null;
+  const ctx = /\b(game|games|gaming|arcade|main game|mainan)\b/i.test(u), named = gameIn(u), recent = Date.now() - gameTalkAt < 180000;
+  const intent = /\b(let'?s|play|playing|main|turn (it )?on|open|start|launch|nyalakan|buka|mulai|let'?s go|ayo|rematch|again|lagi|where is it|don'?t see|didn'?t (turn|open|start)|can'?t see)\b/i.test(u);
+  if (ctx || (named && intent)) gameTalkAt = Date.now();
+  if (!ctx && !named && /\b(radio|music|musik|song|lagu|channel|station|stasiun|fm|youtube|playlist)\b/i.test(u)) return null;   // that's music
+  if (!intent || !(ctx || named || recent)) return null;
+  if (reply === null) return named && !/\b(not|don'?t|jangan|stop)\b/i.test(u) ? named : null;     // clear ask with a game name: open right away
+  const g = named || gameIn(reply) || (recent ? lastGameName : null);
+  return { game: g };                                                                                        // no name: the arcade opens its game menu
+}
+function inferMusic(userText, reply){
+  const u = String(userText || ''), rp = String(reply || '');
+  if (!/\b(play|putar|setel|pasang|turn (it )?on|nyalakan|music|musik|radio|channel|song|lagu|station|stasiun|fm)\b/i.test(u)) return null;
+  if (!/\b(play|playing|firing|fire|cranking|crank|putting|tuning|turning|starting|spinning|queu\w*|blasting|here comes|coming up|let'?s go)\b/i.test(rp)) return null;
+  const st = rp.match(/\b(\d{2,3}(?:\.\d)?\s?FM)\b/i) || rp.match(/\b((?:[A-Z][\w&'-]*\s){1,3}(?:FM|Radio))\b/);
+  if (st) return { op: 'radio', arg: st[1].trim() };
+  if (FAV.test(u) || FAV.test(rp)) return { op: 'radio', arg: 'my favourite channel' };
+  return null;
+}
 function openMusic(cmd){
+  if (cmd?.arg && FAV.test(cmd.arg) && String(cmd.arg).split(/\s+/).length <= 7) {
+    const kind = cmd.op === 'radio' || /\b(channel|station|radio|fm|saluran|stasiun)\b/i.test(cmd.arg) ? 'radio' : 'yt', fav = favourite(kind);
+    if (!fav) { toUI('say', { text: `I don't know your favourite ${kind === 'radio' ? 'channel' : 'song'} yet! Play one and say "save this as my favourite", or tell me "my favourite channel is 988 FM".`, mood: 'curious', silent: true }); return; }
+    log('⭐ playing favourite', kind, ':', fav); cmd = kind === 'radio' && settings.favStations?.length ? { op: 'favs', arg: 0 } : { op: kind, arg: fav };
+  }
   if (cmd?.arg && (cmd.op === 'yt' || cmd.op === 'radio')) habits.music({ kind: cmd.op, query: cmd.arg });
   if (musicWin && !musicWin.isDestroyed()) { musicWin.showInactive(); if (cmd) musicWin.webContents.send('music-cmd', cmd); return; }
   if (!pagePort) { setTimeout(() => openMusic(cmd), 200); return; }
-  const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, w = 640, h = 420;
+  const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, [w, h] = settings.musicCompact ? MUSIC_MINI : MUSIC_FULL;
   const x = Math.max(d.x + 8, Math.min(d.x + d.width - w - 8, b.x + b.width / 2 - w - 10)), y = Math.max(d.y + 8, Math.min(d.y + d.height - h - 8, b.y + b.height - h - 20));
   musicWin = new BrowserWindow({ width: w, height: h, x: Math.round(x), y: Math.round(y), frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: false, show: false, title: 'Buddy Music',
     webPreferences: { preload: path.join(DIR, 'music-preload.cjs'), contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
@@ -438,10 +524,29 @@ function musicCommand(raw){                                   // "[music:play|Tu
 ipcMain.handle('music-youtube', async (e, q) => { try { return { items: await music.youtube(q) }; } catch (err) { log('youtube:', err.message); return { error: err.message }; } });
 ipcMain.handle('music-lyrics', async (e, m) => { try { return await music.lyrics(m); } catch (err) { log('lyrics:', err.message); return null; } });
 ipcMain.handle('music-radio', async (e, q) => { try { const items = await music.radio(q); items.forEach(s => allowedStreams.add(s.url)); return { items }; } catch (err) { log('radio:', err.message); return { error: err.message }; } });
-ipcMain.on('music-state', (e, st) => { uiStatus.music = !!st.playing; toUI('music', st); if (st.playing) { log('♪', st.kind, st.title || ''); if (st.title) habits.music({ kind: st.kind, title: [st.title, st.artist].filter(Boolean).join(' – ') }); } });
+ipcMain.on('music-state', (e, st) => { uiStatus.music = !!st.playing; if (st.playing && st.title) nowPlaying = { kind: st.kind, title: st.title, artist: st.artist, station: st.station || null }; toUI('music', st); if (st.playing) { log('♪', st.kind, st.title || ''); if (st.title) habits.music({ kind: st.kind, title: [st.title, st.artist].filter(Boolean).join(' – ') }); } });
 ipcMain.on('music-close', () => musicWin?.close());
+// ---------- radio player: favourites list, country picker, window size ----------
+const MUSIC_FULL = [640, 420], MUSIC_MINI = [500, 84];
+function cleanStation(st){ return st && st.url ? { id: String(st.id || '').slice(0, 60), name: String(st.name || 'Station').slice(0, 80), url: String(st.url).slice(0, 500), favicon: String(st.favicon || '').slice(0, 500),
+  country: String(st.country || '').slice(0, 60), tags: (st.tags || []).slice(0, 4).map(t => String(t).slice(0, 24)) } : null; }
+function addFavStation(st){ const c = cleanStation(st); if (!c) return false; settings.favStations = [c, ...(settings.favStations || []).filter(f => f.url !== c.url && f.name !== c.name)].slice(0, 20);
+  writeJson('settings', settings); allowedStreams.add(c.url); log('⭐ favourite station saved:', c.name); return true; }
+ipcMain.handle('music-favs', () => { (settings.favStations || []).forEach(f => allowedStreams.add(f.url)); return settings.favStations || []; });
+ipcMain.handle('music-fav-add', (e, st) => { addFavStation(st); return settings.favStations || []; });
+ipcMain.handle('music-fav-remove', (e, url) => { settings.favStations = (settings.favStations || []).filter(f => f.url !== url); writeJson('settings', settings); return settings.favStations; });
+ipcMain.handle('music-countries', async () => { try { return { items: await music.countries() }; } catch (err) { log('radio countries:', err.message); return { error: err.message }; } });
+ipcMain.handle('music-country', async (e, { code, tag } = {}) => { try { const items = await music.byCountry(code, tag); items.forEach(st => allowedStreams.add(st.url)); settings.radioCountry = String(code || '').slice(0, 2).toUpperCase(); writeJson('settings', settings); return { items }; } catch (err) { log('radio country:', err.message); return { error: err.message }; } });
+ipcMain.handle('music-prefs', () => ({ country: settings.radioCountry || '', compact: !!settings.musicCompact }));
+ipcMain.on('music-minimize', () => musicWin?.minimize());
+ipcMain.on('music-compact', (e, on) => {
+  if (!musicWin || musicWin.isDestroyed()) return; settings.musicCompact = !!on; writeJson('settings', settings);
+  const b = musicWin.getBounds(), [w, h] = on ? MUSIC_MINI : MUSIC_FULL, d = screen.getDisplayMatching(b).workArea;
+  const x = Math.max(d.x, Math.min(d.x + d.width - w, b.x + b.width - w)), y = Math.max(d.y, Math.min(d.y + d.height - h, b.y + b.height - h));   // keep the bottom-right corner in place
+  musicWin.setResizable(true); musicWin.setBounds({ x: Math.round(x), y: Math.round(y), width: w, height: h }); musicWin.setResizable(false);
+});
 ipcMain.on('music-log', (e, m) => log('music:', String(m).slice(0, 300)));
-ipcMain.on('music', (e, cmd) => cmd?.op === 'raw' ? musicCommand(cmd.arg) : cmd?.op && ['yt', 'radio'].includes(cmd.op) ? openMusic(cmd) : musicCommand(cmd?.op));
+ipcMain.on('music', (e, cmd) => cmd?.op === 'fav-set' ? setFavourite(cmd.arg) : cmd?.op === 'raw' ? musicCommand(cmd.arg) : cmd?.op && ['yt', 'radio'].includes(cmd.op) ? openMusic(cmd) : musicCommand(cmd?.op));
 app.on('will-quit', () => { try { pageServer.close(); } catch (_) {} });
 
 // ---------- arcade: the buddy projects a game window ----------
@@ -462,6 +567,31 @@ ipcMain.on('announce-set', (e, c) => {
   writeJson('settings', settings); toUI('announce', settings.announce); log('announcement voice:', settings.announce.voice, settings.announce.style, settings.announce.chime);
 });
 ipcMain.on('picker-close', () => picker?.close());
+
+// ---------- blind box celebration: a full-screen party on top of everything ----------
+let cele = null, celeReady = false, celeQueue = [];
+function toCele(ch, d){ if (cele && !cele.isDestroyed() && celeReady) cele.webContents.send(ch, d); else celeQueue.push([ch, d]); }
+function openCelebrate(){
+  if (cele && !cele.isDestroyed()) { cele.show(); cele.focus(); return true; }
+  if (uiStatus.inCall) { log('🎁 blind box: in a meeting, keeping the party for later'); return false; }   // never pop a party over a meeting
+  const d = screen.getDisplayMatching(win.getBounds()).bounds;
+  cele = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height, frame: false, transparent: true, resizable: false, movable: false, alwaysOnTop: true, skipTaskbar: true,
+    hasShadow: false, show: false, title: 'Blind box!', webPreferences: { preload: path.join(DIR, 'celebrate-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  cele.setAlwaysOnTop(true, 'screen-saver'); celeReady = false;
+  cele.loadFile(path.join(DIR, 'renderer', 'celebrate.html'));
+  cele.webContents.once('did-finish-load', () => { celeReady = true; celeQueue.splice(0).forEach(([ch, x]) => cele.webContents.send(ch, x)); });
+  cele.once('ready-to-show', () => { cele.show(); cele.focus(); });
+  cele.on('closed', () => { cele = null; celeReady = false; celeQueue = []; });
+  return true;
+}
+ipcMain.on('celebrate', (e, d = {}) => {
+  if (d.stage === 'box') openCelebrate();
+  if (d.stage === 'opening') { if (openCelebrate()) toCele('cele-opening'); }
+  if (d.stage === 'reveal' && cele && !cele.isDestroyed()) toCele('cele-reveal', d);
+});
+ipcMain.on('cele-open', () => toUI('cmd', { type: 'openbox' }));
+ipcMain.on('cele-later', () => cele?.close());
+ipcMain.on('cele-done', () => cele?.close());
 
 function openArcade(name){
   if (arcade && !arcade.isDestroyed()) { arcade.show(); arcade.focus(); if (name) arcade.webContents.send('arcade-game', name); return; }
@@ -520,6 +650,19 @@ async function newDream(force = false){
   } catch (e){ log('dream failed:', e.message); return null; } finally { dreamBusy = false; }
 }
 ipcMain.handle('dreams-get', () => habits.dreams());
+const ART_FILES = new Set(['buddy-base.png', 'buddy-mask-headset.png', 'buddy-mask-mic.png', 'buddy-mask-headset-full.png']);
+// costumes: full outfit artworks of the buddy, listed in renderer/costumes/costumes.json
+function costumeList(){ try { return Object.values(JSON.parse(readFileSync(path.join(DIR, 'renderer', 'costumes', 'costumes.json'), 'utf8'))); } catch { return []; } }
+ipcMain.handle('costumes', () => costumeList());
+ipcMain.handle('remakes', () => remakeMap());
+// merch LAYERS drawn on the one shared buddy body (renderer/layers/layers.json); see tools/make-layer.py
+function layerList(){ try { return Object.values(JSON.parse(readFileSync(path.join(DIR, 'renderer', 'layers', 'layers.json'), 'utf8'))); } catch { return []; } }
+ipcMain.handle('layers', () => layerList());
+// face accessories (e.g. a duck bill over the mouth), listed in renderer/accessories/accessories.json
+function accessoryList(){ try { return Object.values(JSON.parse(readFileSync(path.join(DIR, 'renderer', 'accessories', 'accessories.json'), 'utf8'))); } catch { return []; } }
+ipcMain.handle('accessories', () => accessoryList());
+ipcMain.handle('art', (e, f = 'buddy-base.png') => { if (!ART_FILES.has(f) && !/^(costumes|accessories|layers)\/[a-z0-9-]+\.png$/.test(f)) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } });
+ipcMain.on('touch', (e, k) => habits.touch(String(k || '').slice(0, 24)));
 
 // ---------- weekly evolution: your Mind grows the buddy from your week ----------
 let evoBusy = false;
@@ -543,14 +686,212 @@ async function runEvolution(force = false){
   } catch (e){ log('evolution failed:', e.message); } finally { evoBusy = false; }
 }
 // a blind box was earned: the Mind designs the surprise (1 message); a built-in designer covers when it's busy
-ipcMain.on('blindbox', async (e, { id, rarity, owned = [] } = {}) => {
+ipcMain.on('blindbox', async (e, { id, rarity, owned = [], exprs = [], costumesOwned = [], facesOwned = [] } = {}) => {
+  const costumes = costumeList().filter(c => !costumesOwned.includes(c.id) && !c.remakeOf && !c.body).map(c => ({ id: c.id, name: c.name }));
+  const faces = accessoryList().filter(a => a.slot === 'face' && !facesOwned.includes(a.id)).map(a => ({ id: a.id, name: a.name }));
   if (!RARITY[rarity]) rarity = 'common';
   const lately = habits.summary({ facts: profile.facts, dogName: E.DOG_NAME || settings.dogName || '' });
   let box = null;
-  if (provider() !== 'mock') { try { box = parseBlindbox(await ask('blindbox', blindboxPrompt({ lately, rarity, owned })), rarity); } catch (err){ log('blind box failed:', err.message); } }
-  if (!box) { box = localBlindbox(rarity, lately); log('🎁 blind box: built-in design (the Mind was busy)'); }
-  log('🎁 blind box', rarity, '|', box.outfit.series, '·', box.outfit.name, box.outfit.kind, box.outfit.color, box.outfit.badge, '|', box.why);
+  if (provider() !== 'mock') { try { box = parseBlindbox(await ask('blindbox', blindboxPrompt({ lately, rarity, owned, exprs, costumes, faces })), rarity, { costumes, faces }); } catch (err){ log('blind box failed:', err.message); } }
+  if (!box) { box = localBlindbox(rarity, lately, exprs, costumes, faces); log('🎁 blind box: built-in design (the Mind was busy)'); }
+  log('🎁 blind box', rarity, box.type, '|', box.item.series, '·', box.item.name, JSON.stringify(box.item).slice(0, 140), '|', box.why);
   toUI('blindbox-ready', { id, ...box });
+});
+// ---------- costume studio: once a week, when few costumes are left to win, the Mind designs a new one ----------
+// The Mind writes the brief from her habits → an image service draws it from the buddy's reference picture →
+// the costume lab lines it up → SHE approves it (or asks for another try) before it can appear in a blind box.
+const LAB_DIR = path.join(DATA, 'costume-lab'); mkdirSync(LAB_DIR, { recursive: true });
+// the drawing service: Gemini (GEMINI_API_KEY) or OpenAI (OPENAI_IMAGE_KEY, its own key so the voice stays on ElevenLabs)
+// first choice: a separate drawing Mind (DRAW_MIND_ID), so PuppetMind stays the brain and another Mind does the drawing
+const IMG_SERVICE = () => (E.DRAW_MIND_ID && E.MINDS_BUILDER_API_KEY) ? 'mind' : E.GEMINI_API_KEY ? 'gemini' : E.OPENAI_IMAGE_KEY ? 'openai' : '';
+const IMG_KEY = () => IMG_SERVICE();
+const WEEK = 7 * 864e5, MAX_TRIES = 3;
+const lab = () => { const L = (settings.costumeLab ||= { lastRun: 0, pending: null, history: [] }); if (L.surprise === undefined) L.surprise = true; return L; };
+const unownedCostumes = () => { const owned = new Set((readJson('pet', {}).costumes || []).map(c => c.costume)); return costumeList().filter(c => !owned.has(c.id) && !c.remakeOf && !c.body); };
+let labWin = null, studio = null, labBusy = false;
+function labWindow(){
+  if (labWin && !labWin.isDestroyed()) return Promise.resolve(labWin);
+  labWin = new BrowserWindow({ show: false, width: 200, height: 200, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+  return labWin.loadFile(path.join(DIR, 'renderer', 'costume-lab.html')).then(() => labWin);
+}
+async function convertCostume(pngBuf, id, name){
+  const w = await labWindow(), src = 'data:image/png;base64,' + pngBuf.toString('base64');
+  return w.webContents.executeJavaScript(`convert(${JSON.stringify(src)}, ${JSON.stringify(id)}, ${JSON.stringify(name)})`, true);
+}
+async function drawCostume(outfit){
+  if (IMG_SERVICE() === 'mind') {
+    let ref = null; try { ref = readFileSync(path.join(DIR, 'renderer', 'costumes', 'reference.png')).toString('base64'); } catch {}
+    const attachments = ref ? [{ type: 'image', mimeType: 'image/png', fileName: 'buddy-reference.png', name: 'buddy-reference.png', data: ref, url: 'data:image/png;base64,' + ref }] : null;
+    let r; try { r = await askDrawingMind(E.DRAW_MIND_ID.trim(), costumeDrawMessage(outfit), { timeoutMs: Number(E.DRAW_TIMEOUT_MS || 900000), attachments, onNote: n => log('🎨', n) }); }
+    catch (e) { if (e.raw) log('🎨 drawing Mind raw reply:', e.raw); throw e; }
+    if (!r.images.length) { log('🎨 drawing Mind raw reply:', r.raw || ''); throw new Error('the drawing Mind answered without a picture' + (r.text ? ': ' + String(r.text).slice(0, 120) : ' (empty reply)')); }
+    for (const u of r.images){
+      try {
+        if (u.startsWith('data:image/')) return Buffer.from(u.split(',')[1], 'base64');
+        const own = /(^|\.)hellominds\.ai$/i.test(new URL(u).hostname);                  // pictures kept on the Minds server need her key
+        const res = await fetch(u, { signal: AbortSignal.timeout(60000), headers: own && E.MINDS_BUILDER_API_KEY ? { 'X-Api-Key': E.MINDS_BUILDER_API_KEY.trim() } : {} });
+        if (!res.ok) { log('🎨 could not fetch the drawing:', res.status, u.slice(0, 120)); continue; }
+        const buf = Buffer.from(await res.arrayBuffer()), magic = buf.subarray(0, 12).toString('latin1');
+        const isPic = /^\x89PNG|^\xff\xd8\xff|^RIFF....WEBP|^GIF8/.test(magic) || /^image\//.test(res.headers.get('content-type') || '');
+        if (isPic && buf.length > 5000) return buf; log('🎨 that link was not a picture:', res.headers.get('content-type'), u.slice(0, 120));
+      } catch (e) { log('🎨 could not fetch the drawing:', e.message); }
+    }
+    throw new Error('the drawing Mind\'s picture could not be downloaded');
+  }
+  const ref = readFileSync(path.join(DIR, 'renderer', 'costumes', '_reference.png'));
+  if (IMG_SERVICE() === 'gemini') {
+    const model = E.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', signal: AbortSignal.timeout(180000),
+      headers: { 'x-goog-api-key': E.GEMINI_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: costumeImagePrompt(outfit, { transparent: false }) }, { inline_data: { mime_type: 'image/png', data: ref.toString('base64') } }] }],
+        generationConfig: { responseModalities: ['IMAGE'] } }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message || ('Gemini ' + r.status));
+    const part = (j?.candidates?.[0]?.content?.parts || []).find(p => p.inlineData?.data || p.inline_data?.data);
+    if (!part) throw new Error('Gemini sent no picture' + (j?.candidates?.[0]?.finishReason ? ' (' + j.candidates[0].finishReason + ')' : ''));
+    return Buffer.from((part.inlineData || part.inline_data).data, 'base64');
+  }
+  const fd = new FormData();
+  fd.append('model', E.OPENAI_IMAGE_MODEL || 'gpt-image-1.5'); fd.append('prompt', costumeImagePrompt(outfit));
+  fd.append('image[]', new Blob([ref], { type: 'image/png' }), 'buddy.png');
+  fd.append('background', 'transparent'); fd.append('output_format', 'png'); fd.append('size', '1024x1024'); fd.append('quality', E.OPENAI_IMAGE_QUALITY || 'medium');
+  const r = await fetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: 'Bearer ' + IMG_KEY() }, body: fd, signal: AbortSignal.timeout(180000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.message || ('image service ' + r.status));
+  const b64 = j?.data?.[0]?.b64_json; if (!b64) throw new Error('the image service sent no picture');
+  return Buffer.from(b64, 'base64');
+}
+// one attempt: draw (or take her own picture) → line up → wait for her
+// where a new piece goes on the shared body; whole-body outfits (hoodies, suits, onesies) stay full costumes
+function slotFor(outfit = ''){
+  const t = String(outfit).toLowerCase();
+  if (/hoodie|onesie|suit|costume|robe|armou?r|dress|jacket|sweater|kigurumi|mascot|helmet|wings|cape|cloak/.test(t)) return 'full';
+  if (/halo/.test(t)) return 'halo';
+  if (/bow ?tie|necktie|\btie\b|scarf|necklace|collar|bandana|medal/.test(t)) return 'neck';
+  if (/hat|cap|crown|tiara|beret|beanie|headband|ears|wreath|flower crown|bow\b|helmet|hood|bonnet|turban|horns|antlers|goggles|sunglasses|glasses/.test(t)) return 'head';
+  return 'full';
+}
+const dataUrlOf = f => { try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } };
+async function cutLayerFor(brief, conv){
+  const slot = slotFor(brief.outfit), base = costumeList().find(c => c.id === 'base'); if (slot === 'full' || !base) return null;
+  const w = await labWindow(), args = [conv.sprite, conv.hsMask || null, conv.spec, dataUrlOf(base.file), base.hsMask ? dataUrlOf(base.hsMask) : null, base, slot];
+  try { const r = await w.webContents.executeJavaScript(`cutLayer(...${JSON.stringify(args)})`, true);
+    writeFileSync(path.join(LAB_DIR, brief.id + '-layer.png'), Buffer.from(r.layer.split(',')[1], 'base64')); log('🎨 cut as a layer:', brief.name, slot, r.pixels + 'px'); return { slot }; }
+  catch (e) { log('🎨 could not cut a layer, keeping it as a full costume:', e.message); return null; }
+}
+async function makeCandidate(brief, pngBuf){
+  const L = lab(); L.pending = { ...brief, tries: (L.pending?.id === brief.id ? L.pending.tries : 0) + (pngBuf ? 0 : 1), status: 'drawing', t: Date.now() }; writeJson('settings', settings); toStudio();
+  let buf = pngBuf, conv = null;
+  for (let attempt = 0; attempt < 2 && !conv; attempt++){
+    if (!pngBuf) buf = await drawCostume(brief.outfit);
+    writeFileSync(path.join(LAB_DIR, brief.id + '-raw.png'), buf);
+    try { conv = await convertCostume(buf, brief.id, brief.name); } catch (e) { log('🎨 costume lab could not line it up:', e.message); if (pngBuf) throw e; }
+  }
+  if (!conv) throw new Error('the drawing came out without a clear face twice');
+  writeFileSync(path.join(LAB_DIR, brief.id + '.png'), Buffer.from(conv.sprite.split(',')[1], 'base64'));
+  if (conv.hsMask) writeFileSync(path.join(LAB_DIR, brief.id + '-hs.png'), Buffer.from(conv.hsMask.split(',')[1], 'base64'));
+  const layer = await cutLayerFor(brief, conv);
+  L.pending = { ...L.pending, status: 'ready', spec: conv.spec, fit: conv.fit, peeked: false, layer }; writeJson('settings', settings);
+  log('🎨 costume ready for her check:', brief.name, '|', brief.why); toStudio();
+  toUI('studio-offer', { name: lab().surprise && !pngBuf ? null : brief.name, mine: !!pngBuf });
+}
+async function designCostume({ manual = false } = {}){
+  if (labBusy) return; const L = lab();
+  if (!manual) { if (L.pending || Date.now() - (L.lastRun || 0) < WEEK || unownedCostumes().length >= 2) return; }
+  if (!IMG_KEY()) { if (manual) toStudio({ note: 'Add OPENAI_IMAGE_KEY to the .env file so I can draw costumes. Meanwhile you can load a picture you made yourself.' }); return; }
+  labBusy = true; L.lastRun = Date.now(); writeJson('settings', settings);
+  try {
+    const lately = habits.summary({ facts: profile.facts, dogName: E.DOG_NAME || settings.dogName || '' });
+    const brief = parseCostumeBrief(await ask('costume', costumeBriefPrompt({ lately, have: costumeList().map(c => c.name), history: L.history })));
+    if (!brief) throw new Error('the Mind\'s costume brief was not usable');
+    log('🎨 the Mind designed a costume:', brief.name, '—', brief.outfit);
+    await makeCandidate(brief);
+  } catch (e) { log('🎨 costume design failed:', e.message); if (L.pending?.status === 'drawing') L.pending = { ...L.pending, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); }
+  finally { labBusy = false; }
+}
+function approveCostume(){
+  const L = lab(), p = L.pending; if (!p?.spec) return;
+  const dst = path.join(DIR, 'renderer', 'costumes'); writeFileSync(path.join(dst, p.id + '.png'), readFileSync(path.join(LAB_DIR, p.id + '.png')));
+  try { writeFileSync(path.join(dst, p.id + '-hs.png'), readFileSync(path.join(LAB_DIR, p.id + '-hs.png'))); } catch { delete p.spec.hsMask; }
+  const manPath = path.join(dst, 'costumes.json'); let man = {}; try { man = JSON.parse(readFileSync(manPath, 'utf8')); } catch {}
+  man[p.id] = { ...p.spec, name: p.name, series: p.series, why: p.why, made: 'mind', ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }; writeFileSync(manPath, JSON.stringify(man, null, 1));
+  if (p.remakeOf) { remakes()[p.remakeOf] = { costume: p.id, status: 'approved' }; }
+  if (p.layer) try {                                               // a merch piece: it lives as a layer on the shared body
+    const ld = path.join(DIR, 'renderer', 'layers'); mkdirSync(ld, { recursive: true });
+    writeFileSync(path.join(ld, p.id + '.png'), readFileSync(path.join(LAB_DIR, p.id + '-layer.png')));
+    const lp = path.join(ld, 'layers.json'); let lm = {}; try { lm = JSON.parse(readFileSync(lp, 'utf8')); } catch {}
+    lm[p.id] = { id: p.id, name: p.name, slot: p.layer.slot, file: `layers/${p.id}.png`, from: p.id, ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) };
+    writeFileSync(lp, JSON.stringify(lm, null, 1));
+  } catch (e) { log('🎨 layer save failed:', e.message); }
+  L.history = [...(L.history || []), { name: p.name, decision: 'approved', secret: L.surprise && !p.peeked && p.series !== 'Made By Me' && !p.remakeOf, ...(p.remakeOf ? { remake: true } : {}) }].slice(-12); L.pending = null; writeJson('settings', settings);
+  log('🎨 costume approved:', p.name); toUI('costumes-changed'); toStudio();
+  if (p.remakeOf) { toUI('say', { text: `Your ${p.name} got a glow-up! ✨ Wear it from the Wardrobe.`, mood: 'beaming', action: 'jump', silent: true }); setTimeout(() => remakeNext(), 1500); return; }
+  const secret = L.surprise && !p.peeked && p.series !== 'Made By Me' && !p.remakeOf;
+  toUI('say', { text: secret ? 'Yay! A mystery costume just joined the blind box collection 🎁 Level up to find out what it is!' : `Yay! "${p.name}" is in the blind box collection now 🎁 Level up to win it!`, mood: 'beaming', action: 'jump', silent: true });
+}
+function skipCostume(){ const L = lab(), p = L.pending; if (!p) return; L.history = [...(L.history || []), { name: p.name, decision: 'declined' }].slice(-12); L.pending = null; writeJson('settings', settings); log('🎨 costume declined:', p.name); toStudio(); }
+async function retryCostume(){ const L = lab(), p = L.pending; if (!p || labBusy || (p.tries || 0) >= MAX_TRIES || !IMG_KEY()) return; labBusy = true;
+  try { await makeCandidate({ id: p.id, name: p.name, series: p.series, why: p.why, outfit: p.outfit, ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }); } catch (e) { log('🎨 retry failed:', e.message); L.pending = { ...L.pending, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); } finally { labBusy = false; } }
+async function importCostume(){
+  const r = await dialog.showOpenDialog({ title: 'Choose a costume picture of your buddy', filters: [{ name: 'Pictures', extensions: ['png', 'webp', 'jpg', 'jpeg'] }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths[0]) return; const name = path.basename(r.filePaths[0]).replace(/\.\w+$/, '').replace(/[_-]+/g, ' ').slice(0, 28) || 'My Costume';
+  const brief = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) + '-' + Math.random().toString(36).slice(2, 5), name, series: 'Made By Me', why: 'you made this one yourself', outfit: '(your own picture)' };
+  try { await makeCandidate(brief, readFileSync(r.filePaths[0])); } catch (e) { lab().pending = { ...brief, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); }
+}
+function studioState(extra = {}){ const L = lab(), p0 = L.pending; let raw = null, sprite = null;
+  const hide = L.surprise && p0 && !p0.peeked && p0.series !== 'Made By Me' && !p0.remakeOf;                    // surprise mode: no picture, no name, until she peeks
+  const p = hide ? { id: p0.id, status: p0.status, tries: p0.tries, error: p0.error, series: p0.series, hidden: true, checks: p0.status === 'ready' ? { face: true, fits: (p0.fit || 1) > .6, original: true } : null } : p0;
+  if (!hide) try { if (p) raw = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-raw.png')).toString('base64'); } catch {}
+  if (!hide) try { if (p?.status === 'ready') sprite = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '.png')).toString('base64'); } catch {}
+  let look = null;                                                 // a layer item: show it on her real buddy, not the drawing Mind's picture
+  if (!hide && p?.status === 'ready' && p.layer) try { const b = costumeList().find(c => c.id === 'base');
+    look = { slot: p.layer.slot, face: { L: b.L, R: b.R, mouth: b.mouth }, base: dataUrlOf(b.file), front: dataUrlOf(b.front), cups: dataUrlOf(b.cups), layer: 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64') }; } catch {}
+  return { remakeLeft: remakeQueue().length, remakeBusy, pending: p, raw, sprite, look, surprise: !!L.surprise, service: IMG_SERVICE(), history: (L.history || []).map(h => h.secret && !h.remake && !/^(Flower|Crown|Wizard|Bowtie|Shades|Beanie)$/i.test(h.name) ? { ...h, name: 'Mystery costume' } : h), hasKey: !!IMG_KEY(), busy: labBusy, nextRun: (L.lastRun || 0) + WEEK, left: unownedCostumes().length, maxTries: MAX_TRIES, ...extra }; }
+function toStudio(extra){ if (studio && !studio.isDestroyed()) studio.webContents.send('studio', studioState(extra)); }
+function openStudio(){
+  if (studio && !studio.isDestroyed()) { studio.show(); studio.focus(); toStudio(); return; }
+  studio = new BrowserWindow({ width: 560, height: 720, title: 'Costume studio', autoHideMenuBar: true, backgroundColor: '#0d1030', alwaysOnTop: true,
+    webPreferences: { preload: path.join(DIR, 'studio-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  studio.loadFile(path.join(DIR, 'renderer', 'studio.html')); studio.on('closed', () => { studio = null; });
+}
+// ---------- wardrobe remake: painter.buddy redraws the older hats and accessories in the new costume style ----------
+// Each item she owns (and the ones she'll unlock later) gets a full picture of the buddy wearing it. She checks each one.
+// Items that already have a costume twin (party hat → Party Time, halo → Little Angel) use that art straight away.
+const REMAKE_ITEMS = { bowtie: 'a neat red velvet bow tie under its mouth area, on a crisp little white shirt collar', shades: 'cool black sunglasses pushed up on top of its head (NOT over the eyes), with a tiny gold chain',
+  beanie: 'a cosy chunky-knit beanie hat in soft cream with a fluffy pompom on top', flower: 'a sweet flower crown of pink cherry blossoms and little white daisies around the top of its head',
+  crown: 'a small shiny golden royal crown with red and blue gems, tilted on top of its head', wizard: 'a tall starry deep-violet wizard hat with a bent tip and a gold band, sitting on top of its head' };
+const TWINS = { party: 'party', halo: 'angel' };
+const REMAKE_LIMIT = 10;
+const remakes = () => (settings.remakes ||= {});                       // itemId → { costume, status }
+function remakeQueue(){
+  const pet = readJson('pet', {}) || {}, done = remakes(), list = [];
+  Object.entries(REMAKE_ITEMS).forEach(([id, outfit]) => list.push({ id, name: id[0].toUpperCase() + id.slice(1), outfit }));
+  (pet.evo || []).forEach(o => { if (o.kind === 'halo') return; list.push({ id: o.id, name: o.name, outfit: `a ${o.color || ''} ${o.kind || 'hat'} called "${o.name}"${o.badge ? ` with a small ${o.badge} badge on it` : ''}, worn on top of its head`.replace(/\s+/g, ' ') }); });
+  const bundled = bundledRemakes();
+  return list.filter(x => !bundled[x.id] && (!done[x.id] || !['approved', 'kept-old'].includes(done[x.id].status)));
+}
+// remakes that ship with the app (costumes.json entries with "remakeOf"), unless she chose to keep the old look
+const bundledRemakes = () => { const m = {}; [...costumeList(), ...layerList()].forEach(c => { if (c.remakeOf && remakes()[c.remakeOf]?.status !== 'kept-old') m[c.remakeOf] = c.id; }); return m; };
+function remakeMap(){ const m = bundledRemakes(); Object.entries(remakes()).forEach(([k, v]) => { if (v.status === 'approved') m[k] = v.costume; }); Object.assign(m, TWINS); return m; }
+let remakeBusy = false;
+async function remakeNext(){
+  if (remakeBusy || labBusy || lab().pending) return; const q = remakeQueue(); if (!q.length || !IMG_KEY()) { toStudio(); return; }
+  const it = q[0], brief = { id: 'remake-' + String(it.id).replace(/^evo:/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20), name: it.name, series: 'Wardrobe remake', why: 'your ' + it.name + ', redrawn in the new style', outfit: it.outfit, remakeOf: it.id };
+  remakeBusy = true; labBusy = true;
+  try { await makeCandidate(brief); } catch (e) { log('🎨 remake failed:', it.name, e.message); if (e.raw) log('🎨 drawing Mind raw reply:', e.raw); lab().pending = { ...brief, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); }
+  finally { remakeBusy = false; labBusy = false; }
+}
+ipcMain.handle('studio-state', () => studioState());
+ipcMain.on('studio', (e, { op } = {}) => {
+  if (op === 'peek') { const p = lab().pending; if (p) { p.peeked = true; writeJson('settings', settings); toStudio(); } }
+  if (op === 'surprise-on' || op === 'surprise-off') { lab().surprise = op === 'surprise-on'; writeJson('settings', settings); toStudio(); }
+  if (op === 'remake') remakeNext();
+  if (op === 'skip-remake') { const p = lab().pending; if (p?.remakeOf) { remakes()[p.remakeOf] = { status: 'kept-old' }; lab().pending = null; writeJson('settings', settings); toStudio(); setTimeout(() => remakeNext(), 800); return; } }
+  if (op === 'approve') approveCostume(); if (op === 'skip') skipCostume(); if (op === 'retry') retryCostume(); if (op === 'import') importCostume();
+  if (op === 'design') designCostume({ manual: true }); if (op === 'close') studio?.close(); if (op === 'open') openStudio();
+  if (op === 'try') { const p = lab().pending; if (p?.spec) { let u = null; try { u = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '.png')).toString('base64'); } catch {} let hu = null; try { hu = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-hs.png')).toString('base64'); } catch {}
+    let lu = null; if (p.layer) try { lu = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64'); } catch {}
+    if (u) toUI('try-costume', { ...p.spec, dataUrl: u, ...(hu ? { hsMaskUrl: hu } : { hsMask: undefined }), ...(lu ? { layer: { slot: p.layer.slot, name: p.name }, layerUrl: lu } : {}), ms: 12000 }); } }
 });
 ipcMain.on('idea-answer', (e, { id, yes }) => { const i = evo.answerIdea(id, yes); if (!i) return; writeIdeas(); log('💡 idea', yes ? 'approved:' : 'skipped:', i.text); });
 ipcMain.handle('arcade-weekly', () => { const q = evo.quest(); return q ? { game: q.game, twist: q.twist, name: q.name } : null; });

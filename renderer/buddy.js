@@ -17,7 +17,8 @@ const S = {
 };
 const now = () => performance.now();
 // which hand gesture goes with which action (the 3D hand stickers in renderer/hands)
-const GESTURE = { wave: 'five', hi: 'five', cheer: 'fist', jump: 'fist', nod: 'ok', ok: 'ok', yes: 'ok', agree: 'ok', love: 'shaka', giggle: 'shaka', cool: 'shaka',
+const GESTURE = { wave: 'five', hi: 'five', cheer: 'fist', jump: 'fist', ok: 'ok',   // (no hand for plain nods: it nods along to music)
+  yes: 'ok', agree: 'ok', love: 'shaka', giggle: 'shaka', cool: 'shaka',
   point: 'point', show: 'point', offer: 'offer', welcome: 'offer', dance: 'spread', shrug: 'spread', ta_da: 'spread' };
 function act(a, ms = 1100){ if (!a) return; window.PET?.onAct?.(a); S.action = a; S.actionT = now() + ms; if (GESTURE[a]) { S.gesture = GESTURE[a]; S.handT = 1; }
   if (a === 'cheer') burst(['🎉', '✨', '⭐'], 14); if (a === 'jump' || a === 'dance') S.antV += 0.5; }
@@ -53,11 +54,18 @@ function draw(){
   if (a === 'flip') rot = -p * Math.PI * 2, y -= Math.sin(p * Math.PI) * 34;
   if (a === 'love' || a === 'giggle') { x += Math.sin(t / 45) * 2.5; sy += Math.sin(t / 80) * .04; }
   if (S.dizzy > now()) rot += Math.sin(t / 120) * .18;
+  const m2 = S.mood;
+  if (m2 === 'shy' || m2 === 'peekaboo') { rot += .12; sy -= .02; }
+  if (m2 === 'giggle') { x += Math.sin(t / 45) * 2.5; y += Math.abs(Math.sin(t / 90)) * -3; }
+  if (m2 === 'hide') { y += 10; sx *= .94; sy *= .9; }
+  if (m2 === 'teary' || m2 === 'sob' || m2 === 'nervous') x += Math.sin(t / 38) * (m2 === 'sob' ? 1.6 : .8);
+  if (m2 === 'beaming' || m2 === 'starstruck' || m2 === 'lovestruck') y -= Math.abs(Math.sin(t / 180)) * 4;
+  if (m2 === 'pout') { sx *= 1.04; sy *= .97; }
   // floor shadow
   cx.fillStyle = '#0005'; cx.beginPath(); cx.ellipse(HX, 222, 52 - (HY - y) * .4, 7, 0, 0, 7); cx.fill();
   cx.save(); cx.translate(x, y); cx.rotate(rot); cx.scale(sx, sy);
   window.PET?.drawBack(cx, t, R);
-  if (ART.ready()) { drawArt(t); drawRealFace(t); }       // the 3D-rendered buddy, with live eyes and mouth
+  if (ART.ready()) { drawArt(t); drawRealFace(t); drawFaceAcc(t); }       // the 3D-rendered buddy, with live eyes and mouth
   else { drawAntenna(t); drawHead(); drawFace(t); drawHeadset(t); }   // simple drawing until the artwork loads
   drawLit(lx => window.PET?.drawFront(lx, t, R));          // outfits get light, shading and a soft shadow
   cx.restore();
@@ -78,8 +86,10 @@ function draw(){
 }
 // ---------- the realistic buddy: a 3D render (eyes and mouth painted out) + live face ----------
 // Geometry measured on the 800 px render: head centre (372, 398), radius 248 → scaled so the head radius is R.
-const ART = { img: new Image(), hs: new Image(), mic: new Image(), n: 0, ready(){ return this.n >= 3; } };
-[['img', 'buddy-base.png'], ['hs', 'buddy-mask-headset.png'], ['mic', 'buddy-mask-mic.png']].forEach(([k, f]) => { ART[k].onload = () => { ART.n++; tintKey = ''; }; ART[k].src = f; });
+const ART = { img: new Image(), hs: new Image(), mic: new Image(), hsFull: new Image(), n: 0, ready(){ return this.n >= 3; } };
+[['img', 'buddy-base.png'], ['hs', 'buddy-mask-headset.png'], ['mic', 'buddy-mask-mic.png'], ['hsFull', 'buddy-mask-headset-full.png']].forEach(([k, f]) => { ART[k].onload = () => { ART.n++; tintKey = ''; };
+  // all come in as data URLs so skins and headsets can read their pixels (a file:// image would lock the canvas)
+  if (B.art) B.art(f).then(u => { ART[k].src = u || f; }).catch(() => { ART[k].src = f; }); else ART[k].src = f; });
 const AK = R / 248, P8 = (x, y) => [(x - 372) * AK, (y - 398) * AK];   // 800-px render coords → head coords
 const FACE = window.FACE = {
   L: { c: P8(225, 401), rx: 52 * AK, ry: 67 * AK, pupil: [1 * AK, 9 * AK], pr: 36 * AK },
@@ -88,23 +98,166 @@ const FACE = window.FACE = {
 };
 let tinted = null, tintKey = '';
 const CLASSIC_BAND = '#3a3f4f', CLASSIC_FOAM = '#2a2e3b';
+// ---------- skins: a new body colour or pattern that keeps the 3D shading and shine ----------
+// Patterns are wrapped onto the sphere (each pixel → longitude/latitude), so dots and stripes curve with the head.
+const SKIN_COLORS = { pink: '#ff6fb0', mint: '#3fd1ab', sky: '#4fb6ff', sunset: '#ff8a3d', gold: '#f2bd3a', lavender: '#a78bfa', cherry: '#ff4d6d', ocean: '#2563eb',
+  lime: '#84cc16', mono: '#e8ecf4', peach: '#ffb38a', coral: '#ff7a6b', teal: '#14b8a6', cream: '#fff1d6', midnight: '#1e2a5e', blush: '#ffc4d6', grape: '#7c3aed', sand: '#e7c79a' };
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const fract = v => v - Math.floor(v), hash2 = (a, b) => fract(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
+function vnoise(x, y){ const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+  return (hash2(i, j) * (1 - u) + hash2(i + 1, j) * u) * (1 - v) + (hash2(i, j + 1) * (1 - u) + hash2(i + 1, j + 1) * u) * v; }
+function heartSdf(x, y){ x = Math.abs(x); y = -y + .25; return Math.hypot(x - .25, y - .25) < .28 || (y < .25 && y > -.45 && x < .5 * (y + .45)) ? 1 : 0; }
+function starIn(x, y, r){ const a = Math.atan2(y, x), d = Math.hypot(x, y), k = Math.cos(Math.PI / 5) / Math.cos((a % (2 * Math.PI / 5) + 2 * Math.PI / 5) % (2 * Math.PI / 5) - Math.PI / 5); return d < r * (.45 + .55 * Math.max(0, (k - .81) / .19)); }
+// pattern(lon, lat, nz) → 0 = base colour, 1 = accent, or [r,g,b] for special looks
+const PATTERNS = {
+  none: () => 0,
+  dots: (lo, la) => { const u = lo * 7 / Math.PI + 10, v = la * 7 / Math.PI + 10; return Math.hypot(fract(u) - .5, fract(v) - .5) < .24 ? 1 : 0; },
+  stripes: (lo, la) => Math.sin(la * 13) > .35 ? 1 : 0,
+  diagonal: (lo, la) => Math.sin((lo + la) * 9) > .3 ? 1 : 0,
+  checker: (lo, la) => (Math.floor(lo * 4 / Math.PI * 2 + 20) + Math.floor(la * 4 / Math.PI * 2 + 20)) % 2,
+  hearts: (lo, la) => { const u = lo * 5 / Math.PI + 10, v = la * 5 / Math.PI + 10; return heartSdf((fract(u) - .5) * 2.4, (fract(v) - .5) * 2.4); },
+  stars: (lo, la) => { const u = lo * 4.5 / Math.PI + 10, v = la * 4.5 / Math.PI + 10, ci = Math.floor(u), cj = Math.floor(v);
+    return hash2(ci, cj) > .35 && starIn(fract(u) - .5, fract(v) - .5, .32 + .1 * hash2(cj, ci)) ? 1 : 0; },
+  sprinkles: (lo, la) => { const u = lo * 9 / Math.PI + 10, v = la * 9 / Math.PI + 10, ci = Math.floor(u), cj = Math.floor(v); if (hash2(ci, cj) < .45) return 0;
+    const a = hash2(cj, ci) * Math.PI, x = fract(u) - .5, y = fract(v) - .5, along = x * Math.cos(a) + y * Math.sin(a), across = -x * Math.sin(a) + y * Math.cos(a);
+    return Math.abs(along) < .28 && Math.abs(across) < .07 ? [[1, .35, .6], [1, .85, .3], [.4, .85, 1], [.5, 1, .6]][Math.floor(hash2(ci + 3, cj) * 4)] : 0; },
+  gradient: (lo, la) => -1 - (la + 1.2) / 2.4,                                 // negative = blend amount toward the accent
+  marble: (lo, la) => { const v = Math.sin(lo * 4 + la * 2 + vnoise(lo * 3 + 5, la * 3 + 5) * 6); return Math.abs(v) < .12 ? 1 : 0; },
+  camo: (lo, la) => { const n = vnoise(lo * 2.6 + 7, la * 2.6 + 3) + .5 * vnoise(lo * 6, la * 6); return n > .95 ? 1 : n > .72 ? -1.5 : 0; },
+  galaxy: (lo, la, nz) => { const n = vnoise(lo * 2.5 + 1, la * 2.5 + 2) * .7 + vnoise(lo * 7, la * 7) * .3, st = hash2(Math.floor(lo * 60), Math.floor(la * 60)) > .985 ? 1 : 0;
+    return st ? [1, 1, 1] : [.08 + .5 * n * n, .06 + .15 * n, .25 + .55 * n]; },
+  holo: (lo, la, nz) => { const h = (lo * 1.6 + la * 1.2 + (1 - nz) * 2) % 1, c = q => .72 + .28 * Math.cos(6.283 * (h + q)); return [c(0), c(.33), c(.67)]; },
+};
+function applySkin(g, N, skin){
+  const base = hex2rgb(SKIN_COLORS[skin.base] || skin.base || '#4fb6ff'), acc = hex2rgb(SKIN_COLORS[skin.accent] || skin.accent || '#ffffff');
+  const pat = PATTERNS[skin.pattern] || PATTERNS.none, cxp = 372 * N / 800, cyp = 398 * N / 800, rr = 248 * N / 800;
+  const img = g.getImageData(0, 0, N, N), d = img.data;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+    const i = (y * N + x) * 4, r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255; if (d[i + 3] < 8) continue;
+    const blue = Math.min(1, Math.max(0, (b - Math.max(r, gg) - .04) / .2)); if (!blue) continue;
+    const lum = .3 * r + .59 * gg + .11 * b, k = lum / .36;                    // the render's own light and shade
+    let col = base; const nx = (x - cxp) / rr, ny = (y - cyp) / rr, q = nx * nx + ny * ny;
+    if (q < .97) { const nz = Math.sqrt(1 - q), lo = Math.atan2(nx, nz), la = Math.asin(-ny), v = pat(lo, la, nz);
+      if (Array.isArray(v)) col = v; else if (v === 1) col = acc; else if (v < 0) { const m = v <= -1.4 ? .45 : -v - 1; col = base.map((c, j) => c * (1 - m) + acc[j] * m); } }
+    const shade = Math.min(1, k), spec = Math.max(0, k - 1) * .9;
+    for (let j = 0; j < 3; j++){ const out = Math.min(1, col[j] * (.18 + .9 * shade) + spec); d[i + j] = 255 * ((1 - blue) * [r, gg, b][j] + blue * out); }
+  }
+  g.putImageData(img, 0, 0);
+}
 function artCanvas(){
-  const key = C.band + C.cup; if (tinted && tintKey === key) return tinted;
+  const skin = window.PET?.skin?.(), hs = window.PET?.headsetStyle?.() || '', key = C.band + C.cup + (skin ? skin.id : '') + '|' + hs;
+  if (tinted && tintKey === key) return tinted;
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
   g.drawImage(ART.img, 0, 0, N, N);
+  const hsM = ART.hsFull.naturalWidth ? ART.hsFull : ART.hs;
+  if (skin) try { if (!(skin.material && window.MAT?.paintSkin(g, N, skin, hsM, ART.mic))) applySkin(g, N, skin); } catch (e) { console.warn('skin', e); }
+  const hsDone = hs && (() => { try { return window.MAT?.paintHeadset(g, N, hs, hsM); } catch (e) { console.warn('headset', e); } })();
   const recolour = (mask, col, lift) => { const l = document.createElement('canvas'); l.width = l.height = N; const q = l.getContext('2d');
     q.drawImage(ART.img, 0, 0, N, N); q.globalCompositeOperation = 'destination-in'; q.drawImage(mask, 0, 0, N, N);
     q.globalCompositeOperation = 'color'; q.fillStyle = col; q.fillRect(0, 0, N, N);
     q.globalCompositeOperation = 'screen'; q.globalAlpha = lift; q.fillStyle = col; q.fillRect(0, 0, N, N);
     q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mask, 0, 0, N, N); g.drawImage(l, 0, 0); };
-  if (C.band !== CLASSIC_BAND) recolour(ART.hs, C.band, .38);
+  if (!hsDone && C.band !== CLASSIC_BAND) recolour(ART.hs, C.band, .38);
   if (C.cup !== CLASSIC_FOAM) recolour(ART.mic, C.band, .15);
   tinted = c; tintKey = key; return c;
 }
+// ---------- costumes: a full outfit artwork replaces the picture, and the live face moves to match it ----------
+const FACE0 = JSON.parse(JSON.stringify(FACE));                    // the plain buddy's face, to restore
+const COSTUME = { specs: {}, imgs: {}, on: null };
+(B.costumes ? B.costumes() : Promise.resolve([])).then(list => (list || []).forEach(c => { COSTUME.specs[c.id] = c; })).catch(() => {});
+window.COSTUME_SPECS = COSTUME.specs; window.REMAKES = {};
+const loadRemakes = () => (B.remakes ? B.remakes() : Promise.resolve({})).then(m => { window.REMAKES = m || {}; }).catch(() => {}); loadRemakes();
+function costumeImg(id){
+  const spec = COSTUME.specs[id]; if (!spec) return null;
+  let im = COSTUME.imgs[id]; if (!im) { im = COSTUME.imgs[id] = new Image(); if (spec.dataUrl) im.src = spec.dataUrl; else (B.art ? B.art(spec.file) : Promise.resolve(null)).then(u => { im.src = u || spec.file; }).catch(() => { im.src = spec.file; }); }
+  return im.complete && im.naturalWidth ? im : null;
+}
+// her headset colour (pink, mint…) also applies to costume art: each costume carries a mask of where its headset is
+const TINT = { masks: {}, cache: {} };
+function costumeTinted(id, im){
+  const spec = COSTUME.specs[id]; if (!spec?.hsMask || C.band === CLASSIC_BAND) return im;
+  let mk = TINT.masks[id]; if (!mk) { mk = TINT.masks[id] = new Image(); if (spec.hsMaskUrl) mk.src = spec.hsMaskUrl; else (B.art ? B.art(spec.hsMask) : Promise.resolve(null)).then(u => { mk.src = u || spec.hsMask; }).catch(() => { mk.src = spec.hsMask; }); }
+  if (!mk.complete || !mk.naturalWidth) return im;
+  const key = id + '|' + C.band; if (TINT.cache[key]) return TINT.cache[key];
+  const N = 896, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); g.drawImage(im, 0, 0, N, N);
+  const l = document.createElement('canvas'); l.width = l.height = N; const q = l.getContext('2d');
+  q.drawImage(im, 0, 0, N, N); q.globalCompositeOperation = 'destination-in'; q.drawImage(mk, 0, 0, N, N);
+  q.globalCompositeOperation = 'color'; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
+  q.globalCompositeOperation = 'screen'; q.globalAlpha = .38; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
+  q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mk, 0, 0, N, N); g.drawImage(l, 0, 0);
+  return (TINT.cache[key] = c);
+}
+function wearCostume(id){                                           // move eyes, mouth, mic and antenna glow to the costume's face
+  const spec = id && COSTUME.specs[id]; COSTUME.on = spec ? id : null;
+  const src = spec ? { L: { ...FACE0.L, c: P8(...spec.L.c), rx: spec.L.rx * AK, ry: spec.L.ry * AK, pr: (spec.L.rx + spec.L.ry) * .35 * AK },
+                       R: { ...FACE0.R, c: P8(...spec.R.c), rx: spec.R.rx * AK, ry: spec.R.ry * AK, pr: (spec.R.rx + spec.R.ry) * .335 * AK },
+                       mouth: P8(...spec.mouth), mic: P8(...spec.mic), tips: spec.tips.map(p => P8(...p)) } : JSON.parse(JSON.stringify(FACE0));
+  Object.assign(FACE.L, src.L); Object.assign(FACE.R, src.R); FACE.mouth = src.mouth; FACE.mic = src.mic; FACE.tips = src.tips;
+  FACE.hideEyes = !!spec?.hideEyes;
+}
+// ---------- face accessories: worn over the live face (works with or without a costume) ----------
+const ACC = { specs: {}, imgs: {} };
+(B.accessories ? B.accessories() : Promise.resolve([])).then(list => (list || []).forEach(a => { ACC.specs[a.id] = a; })).catch(() => {});
+window.ACC_SPECS = ACC.specs;
+function accImg(id){
+  const spec = ACC.specs[id]; if (!spec) return null;
+  let im = ACC.imgs[id]; if (!im) { im = ACC.imgs[id] = new Image(); (B.art ? B.art(spec.file) : Promise.resolve(null)).then(u => { im.src = u || spec.file; }).catch(() => { im.src = spec.file; }); }
+  return im.complete && im.naturalWidth ? im : null;
+}
+function drawFaceAcc(t){
+  const id = window.PET?.faceAcc?.(), spec = id && ACC.specs[id], im = id && accImg(id); if (!im || S.asleep) return;
+  const eyeD = Math.hypot(FACE.R.c[0] - FACE.L.c[0], FACE.R.c[1] - FACE.L.c[1]), w = eyeD * spec.width, h = w * im.naturalHeight / im.naturalWidth;
+  const [mx, my] = FACE.mouth, flap = S.talking && spec.talk === 'flap' ? .82 + S.mouth * .36 : 1, tilt = S.talking ? Math.sin(t / 90) * .03 : 0;
+  cx.save(); cx.translate(mx, my + eyeD * spec.dy); cx.rotate(tilt - .04); cx.scale(1, flap);
+  cx.shadowColor = 'rgba(0,20,70,.35)'; cx.shadowBlur = 6; cx.shadowOffsetY = 3; cx.drawImage(im, -w / 2, -h / 2, w, h); cx.restore();
+}
+// try a costume on for a few seconds (from the costume studio), then back to what she's wearing
+B.on?.tryCostume?.(spec => { const id = '__try_' + spec.id; if (spec.layer) { LAYER.specs[id] = { ...spec.layer, id, dataUrl: spec.layerUrl }; delete LAYER.imgs[id]; } COSTUME.specs[id] = { ...spec, id, ...(spec.layer ? { layerTry: id } : {}) }; delete COSTUME.imgs[id]; COSTUME.tryOn = { id, until: now() + (spec.ms || 12000) }; act('jump'); show('Ta-da! How do I look? 🪞', { ms: 3000, force: true }); });
+B.on?.costumesChanged?.(() => { B.costumes?.().then(list => (list || []).forEach(c => { COSTUME.specs[c.id] = c; })); loadRemakes(); loadLayers(); });
+B.on?.studioOffer?.(o => { S.mood = 'excited'; act('offer'); show(`<span class="tag q">🎨 costume studio</span><br>${o.mine ? `Your picture is ready: <b>${esc(o.name)}</b>! Check it before it goes in the blind boxes?` : o.name ? `I designed a new costume just for you: <b>${esc(o.name)}</b>! Check it before it goes in the blind boxes?` : 'I designed a <b>secret costume</b> just for you 🤫 It passed my checks. Approve it without peeking to keep the surprise?'}<div class="btns"><button data-studio="1">🎨 Show me</button><button class="alt" data-pet="later">Later</button></div>`, { stick: true, force: true }); });
+// ---------- merch layers: one shared body (costumes/base.png), merch drawn on top, so the character never changes ----------
+const LAYER = { specs: {}, imgs: {}, masks: {}, cut: {} };
+const loadLayers = () => (B.layers ? B.layers() : Promise.resolve([])).then(list => { LAYER.specs = {}; (list || []).forEach(l => { LAYER.specs[l.id] = l; }); window.LAYER_SPECS = LAYER.specs; }).catch(() => {});
+window.LAYER_SPECS = LAYER.specs; loadLayers();
+const artImg = (store, key, file, url) => { let im = store[key]; if (!im) { im = store[key] = new Image(); if (url) im.src = url; else (B.art ? B.art(file) : Promise.resolve(null)).then(u => { im.src = u || file; }).catch(() => { im.src = file; }); } return im.complete && im.naturalWidth ? im : null; };
+const layerImg = id => { const l = LAYER.specs[id]; return l ? artImg(LAYER.imgs, id, l.file, l.dataUrl) : null; };
+function bodyPart(body, which){                                     // the headset+mic (front) or ear cups+mic (cups) of the tinted body
+  const spec = COSTUME.specs.base, mk = spec?.[which] && artImg(LAYER.masks, which, spec[which]); if (!mk) return null;
+  const key = which + '|' + C.band; if (LAYER.cut[key]) return LAYER.cut[key];
+  const c = document.createElement('canvas'); c.width = c.height = 896; const g = c.getContext('2d');
+  g.drawImage(body, 0, 0, 896, 896); g.globalCompositeOperation = 'destination-in'; g.drawImage(mk, 0, 0, 896, 896);
+  return (LAYER.cut[key] = c);
+}
+const isUnder = l => l.slot !== 'head' && l.slot !== 'halo';       // glasses, bow ties: under the headset; hats: over the headband
 function drawArt(t){
+  const tr = COSTUME.tryOn && now() < COSTUME.tryOn.until ? COSTUME.tryOn.id : null; if (COSTUME.tryOn && !tr) COSTUME.tryOn = null;
+  const trL = tr && COSTUME.specs[tr]?.layerTry;                    // trying on a new layer from the studio
+  const cid = trL ? 'base' : tr || window.PET?.costume?.() || null; if (cid !== COSTUME.on) wearCostume(cid);
+  const cim = cid && costumeImg(cid);
+  if (cim) {
+    const k = 800 / 512 * AK, X = -372 * AK - 192 * k, Y = -398 * AK - 192 * k, W = 896 * k, body = costumeTinted(cid, cim);
+    cx.drawImage(body, X, Y, W, W);
+    if (cid === 'base') {
+      const ids = trL ? [trL] : (window.PET?.layers?.() || []), ls = ids.map(id => LAYER.specs[id]).filter(Boolean);
+      FACE.hideEyes = !!COSTUME.specs.base?.hideEyes || ls.some(l => l.hideEyes);
+      const put = l => { const im = layerImg(l.id); if (im) cx.drawImage(im, X, Y, W, W); };
+      ls.filter(isUnder).forEach(put);
+      if (ls.length) { const f = bodyPart(body, 'front'); if (f) cx.drawImage(f, X, Y, W, W); }
+      const over = ls.filter(l => !isUnder(l)); over.forEach(put);
+      if (over.length) { const c2 = bodyPart(body, 'cups'); if (c2) cx.drawImage(c2, X, Y, W, W); }
+    }
+    drawGlows(t); return;
+  }
+  drawPlainArt(t);
+}
+function drawPlainArt(t){
   const s = 248 / 160 * AK * (800 / 512) * (160 / 248);       // 512-px image → head coords
   const k = 800 / 512 * AK, img = artCanvas();
   cx.drawImage(img, -372 * AK, -398 * AK, 512 * k, 512 * k);
+  window.MAT?.overlay(cx, t, window.PET?.skin?.(), window.PET?.headsetStyle?.(), ART.hsFull.naturalWidth ? ART.hsFull : ART.hs, (layer, op, a = 1) => { cx.save(); cx.globalCompositeOperation = op; cx.globalAlpha = a; cx.drawImage(layer, -372 * AK, -398 * AK, 512 * k, 512 * k); cx.restore(); });
+  drawGlows(t);
+}
+function drawGlows(t){
   // antenna tips light up while thinking or listening; the mic glows while it hears you
   const glow = S.thinking ? .5 + .5 * Math.sin(t / 130) : S.listening ? Math.min(1, .3 + S.level * 1.5) : 0;
   cx.save(); cx.globalCompositeOperation = 'lighter';
@@ -113,7 +266,8 @@ function drawArt(t){
   if (S.listening) { const [x, y] = FACE.mic, a = .35 + S.level * 1.2; const gg = cx.createRadialGradient(x, y, 0, x, y, 22); gg.addColorStop(0, `rgba(255,190,110,${Math.min(.8, a)})`); gg.addColorStop(1, 'rgba(255,140,60,0)'); cx.fillStyle = gg; cx.beginPath(); cx.arc(x, y, 22, 0, 7); cx.fill(); }
   cx.restore();
 }
-function realEye(e, ex, ey, big, t){
+function realEye(e, ex, ey, big, t, shape){
+  if (FACE.hideEyes) return;                                         // eyes are behind the costume's sunglasses
   const [x, y] = e.c, rx = e.rx * big, ry = e.ry * big;
   cx.save();                                                      // a soft inset shadow where the eye meets the head
   cx.fillStyle = 'rgba(6,30,110,.38)'; cx.filter = 'blur(1.6px)'; cx.beginPath(); cx.ellipse(x + .8, y + 1.6, rx + 1.4, ry + 1.6, 0, 0, 7); cx.fill(); cx.filter = 'none';
@@ -123,6 +277,12 @@ function realEye(e, ex, ey, big, t){
   cx.save(); cx.clip();
   const px = x + e.pupil[0] * big + ex, py = y + e.pupil[1] * big + ey, pr = e.pr * (S.mood === 'excited' ? 1.05 : 1) * big;
   cx.fillStyle = 'rgba(20,30,60,.25)'; cx.beginPath(); cx.arc(px + .6, py + 1.2, pr + .8, 0, 7); cx.fill();
+  if (shape === 'star' || shape === 'heart') {                       // starstruck / lovestruck pupils
+    const s2 = pr * (1.15 + Math.sin(t / 160) * .08); cx.save(); cx.translate(px, py); cx.fillStyle = shape === 'star' ? '#ffc21a' : '#ff3d7f'; cx.shadowColor = cx.fillStyle; cx.shadowBlur = 6; cx.beginPath();
+    if (shape === 'star') for (let i = 0; i < 10; i++){ const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? s2 * .45 : s2; cx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    else { cx.moveTo(0, s2 * .8); cx.bezierCurveTo(-s2 * 1.3, -s2 * .1, -s2 * .55, -s2 * 1.05, 0, -s2 * .35); cx.bezierCurveTo(s2 * .55, -s2 * 1.05, s2 * 1.3, -s2 * .1, 0, s2 * .8); }
+    cx.fill(); cx.restore(); cx.restore(); cx.restore(); return;
+  }
   const pg = cx.createRadialGradient(px - pr * .35, py - pr * .4, pr * .05, px, py, pr);  // glossy black pupil
   pg.addColorStop(0, '#5a5f70'); pg.addColorStop(.35, '#1a1c25'); pg.addColorStop(1, '#030306');
   cx.fillStyle = pg; cx.beginPath(); cx.arc(px, py, pr, 0, 7); cx.fill();
@@ -134,6 +294,7 @@ function realEye(e, ex, ey, big, t){
   cx.restore(); cx.restore();
 }
 function shutEye(e, happy){
+  if (FACE.hideEyes) return;
   const [x, y] = e.c, w = e.rx * .9;
   cx.save(); cx.strokeStyle = '#0a1d5c'; cx.lineWidth = 3.4; cx.lineCap = 'round'; cx.shadowColor = 'rgba(255,255,255,.35)'; cx.shadowOffsetY = 1;
   cx.beginPath(); if (happy) { cx.moveTo(x - w, y + 4); cx.quadraticCurveTo(x, y - 10, x + w, y + 4); } else { cx.moveTo(x - w, y + 1); cx.quadraticCurveTo(x, y + 8, x + w, y + 1); }
@@ -145,14 +306,86 @@ function glossyBlob(x, y, rx, ry, fill){                            // the mouth
   cx.fillStyle = g; cx.beginPath(); cx.ellipse(x, y, rx, ry, 0, 0, 7); cx.fill();
   cx.fillStyle = 'rgba(255,255,255,.55)'; cx.beginPath(); cx.ellipse(x - rx * .3, y - ry * .45, rx * .28, ry * .16, -.3, 0, 7); cx.fill(); cx.restore();
 }
+// ---------- more human expressions ----------
+// everyday: shy, giggle, hide, teary, beaming. special (won from blind boxes): starstruck, lovestruck, pout, smug, nervous, peekaboo, sob, mischief
+const SPECIAL_EXPR = { starstruck: 'beaming', lovestruck: 'beaming', pout: 'worried', smug: 'happy', nervous: 'worried', peekaboo: 'shy', sob: 'teary', mischief: 'happy' };
+const SHORT_MOODS = new Set(['shy', 'giggle', 'hide', 'teary', 'beaming', ...Object.keys(SPECIAL_EXPR)]);
+function setMood(m, ms = 4500){
+  if (!m) return; if (SPECIAL_EXPR[m] && !window.PET?.hasExpression?.(m)) m = SPECIAL_EXPR[m];   // locked → its everyday cousin
+  S.mood = m; S.moodUntil = SHORT_MOODS.has(m) ? now() + ms : 0; S.moodT0 = now();
+}
+const skinTone = () => { if (COSTUME.on) return COSTUME.specs[COSTUME.on]?.tone || '#2480ed'; const s = window.PET?.skin?.(); return s ? (SKIN_COLORS[s.base] || s.base || '#2f6ff0') : '#2f6ff0'; };
+function lid(e, frac, tilt = 0){
+  if (FACE.hideEyes) return;                                    // a lid (in the body colour) closing over the top of an eye
+  const [x, y] = e.c; cx.save(); cx.beginPath(); cx.ellipse(x, y, e.rx + 1.5, e.ry + 1.5, 0, 0, 7); cx.clip();
+  const g = cx.createLinearGradient(x, y - e.ry, x, y - e.ry + e.ry * 2 * frac); g.addColorStop(0, skinTone()); g.addColorStop(1, skinTone());
+  cx.fillStyle = g; cx.translate(x, y); cx.rotate(tilt); cx.fillRect(-e.rx - 3, -e.ry - 3, (e.rx + 3) * 2, e.ry * 2 * frac + 3);
+  cx.strokeStyle = '#0a1d5c'; cx.lineWidth = 2.4; cx.beginPath(); cx.moveTo(-e.rx - 2, -e.ry + e.ry * 2 * frac); cx.lineTo(e.rx + 2, -e.ry + e.ry * 2 * frac); cx.stroke(); cx.restore();
+}
+function blush(alpha = .5, big = 1){ cx.save(); cx.filter = 'blur(2.5px)'; cx.fillStyle = `rgba(255,105,160,${alpha})`;
+  [[FACE.L.c[0] - 6, 20], [FACE.R.c[0] + 10, 18]].forEach(([x, y]) => { cx.beginPath(); cx.ellipse(x, y, 8 * big, 4.6 * big, 0, 0, 7); cx.fill(); }); cx.restore(); }
+function tearDrops(t, heavy){
+  [FACE.L, FACE.R].forEach((e, i) => { const [x, y] = e.c, bx = x + (i ? e.rx * .35 : -e.rx * .2), by = y + e.ry * .85;
+    cx.save(); cx.fillStyle = 'rgba(150,220,255,.85)'; cx.beginPath(); cx.ellipse(x, y + e.ry * .7, e.rx * .8, e.ry * .22, 0, 0, 7); cx.fill();   // welling up
+    const n = heavy ? 3 : 1; for (let k = 0; k < n; k++){ const ph = ((t / (heavy ? 420 : 900)) + k / n + i * .37) % 1, dy = ph * (heavy ? 46 : 30);
+      cx.globalAlpha = 1 - ph * .7; cx.fillStyle = '#a8e4ff'; cx.beginPath(); cx.moveTo(bx, by + dy - 5); cx.quadraticCurveTo(bx + 3.5, by + dy + 2, bx, by + dy + 4); cx.quadraticCurveTo(bx - 3.5, by + dy + 2, bx, by + dy - 5); cx.fill(); }
+    if (heavy) { cx.globalAlpha = .55; cx.fillStyle = '#a8e4ff'; cx.fillRect(bx - 2, by, 4, 40); }
+    cx.restore(); });
+}
+function handsOverEyes(t, which){                                   // hiding / peekaboo with the real hand sticker
+  const img = HANDS.five; if (!img?.complete || !img.naturalWidth) return;
+  const h = R * .95, w = h * img.naturalWidth / img.naturalHeight;
+  [['L', -1], ['R', 1]].forEach(([k, s2]) => { if (which && which !== k) return; const e = FACE[k];
+    cx.save(); cx.translate(e.c[0] + s2 * 2, e.c[1] + 6 + Math.sin(t / 260 + s2) * 1.2); cx.rotate(s2 * .18); if (s2 < 0) cx.scale(-1, 1);
+    cx.shadowColor = 'rgba(0,15,60,.35)'; cx.shadowBlur = 5; cx.shadowOffsetY = 2; cx.drawImage(img, -w / 2, -h / 2, w, h); cx.restore(); });
+}
+function sparkles(t, n = 4, col = '255,230,140'){ for (let i = 0; i < n; i++){ const a = t / 700 + i * 6.283 / n, r = R * 1.18, k = .5 + .5 * Math.sin(t / 180 + i * 2);
+  const x = Math.cos(a) * r, y = Math.sin(a) * r * .75 - R * .1; cx.fillStyle = `rgba(${col},${k})`; cx.beginPath(); for (let j = 0; j < 8; j++){ const q = j * Math.PI / 4, l = j % 2 ? 1.3 : 4; cx.lineTo(x + Math.cos(q) * l, y + Math.sin(q) * l); } cx.fill(); } }
+function floatHearts(t){ for (let i = 0; i < 3; i++){ const ph = (t / 1400 + i / 3) % 1; cx.save(); cx.globalAlpha = 1 - ph; cx.font = `${12 + ph * 6}px "Segoe UI Emoji",sans-serif`;
+  cx.fillText('💗', R * (.55 + i * .15) + Math.sin(t / 300 + i) * 4, -R * .6 - ph * 40); cx.restore(); } }
+// returns true when it drew the whole face for this mood
+function drawExpression(t){
+  const m = S.mood, [mx, my] = FACE.mouth, E = FACE;
+  const smile = (w = 9, open = 1) => { cx.save(); const g = cx.createLinearGradient(mx, my - 4, mx, my + 10); g.addColorStop(0, '#2a1220'); g.addColorStop(1, '#050409');
+    cx.fillStyle = g; cx.beginPath(); cx.moveTo(mx - w, my - 3); cx.quadraticCurveTo(mx, my + 9 + open * 3, mx + w, my - 3); cx.quadraticCurveTo(mx, my + 1, mx - w, my - 3); cx.fill();
+    cx.fillStyle = '#ff6b8b'; cx.beginPath(); cx.ellipse(mx, my + 3 + open * 2, w * .35, 1.8 + open * .6, 0, 0, 7); cx.fill(); cx.restore(); };
+  const wavy = (w = 7) => { cx.save(); cx.strokeStyle = '#0a0612'; cx.lineWidth = 2.6; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(mx - w, my);
+    for (let i = 1; i <= 4; i++) cx.quadraticCurveTo(mx - w + (i - .5) * w / 2, my + (i % 2 ? -2.5 : 2.5), mx - w + i * w / 2, my); cx.stroke(); cx.restore(); };
+  const brows = (tiltL, tiltR, up = 0) => { cx.save(); cx.strokeStyle = '#0a1d5c'; cx.lineWidth = 3.2; cx.lineCap = 'round';
+    [[E.L, tiltL], [E.R, tiltR]].forEach(([e, tl]) => { const [x, y] = e.c, top = y - e.ry - 5 - up; cx.beginPath(); cx.moveTo(x - 9, top + tl); cx.lineTo(x + 9, top - tl); cx.stroke(); }); cx.restore(); };
+  switch (m) {
+    case 'shy': realEye(E.L, -4, 5, .96, t); realEye(E.R, -4, 5, .96, t); lid(E.L, .38); lid(E.R, .38); blush(.65, 1.25); wavy(5); return true;
+    case 'giggle': shutEye(E.L, true); shutEye(E.R, true); blush(.5); glossyBlob(mx, my + 1, 6.5, 4.5 + Math.abs(Math.sin(t / 90)) * 3, true);
+      cx.save(); cx.font = 'bold 11px system-ui'; cx.fillStyle = '#fff'; cx.globalAlpha = .9; cx.fillText('hehe', R * .62, -R * .55 + Math.sin(t / 120) * 3); cx.restore(); return true;
+    case 'hide': glossyBlob(mx, my, 3.2, 3.8); handsOverEyes(t); return true;
+    case 'peekaboo': realEye(E.L, 2, 0, 1.05, t); handsOverEyes(t, 'R'); smile(7, .6); blush(.35); return true;
+    case 'teary': realEye(E.L, 0, 3, 1.04, t); realEye(E.R, 0, 3, 1.04, t); tearDrops(t, false); brows(3, -3); wavy(6); return true;
+    case 'sob': if (!FACE.hideEyes) [E.L, E.R].forEach((e, i) => { const [x, y] = e.c; cx.save(); cx.strokeStyle = '#0a1d5c'; cx.lineWidth = 3.4; cx.lineCap = 'round';
+        cx.beginPath(); cx.moveTo(x - 9, y - 6); cx.lineTo(x + (i ? -1 : 1) * 2, y); cx.lineTo(x - 9, y + 6); cx.stroke(); cx.restore(); });
+      tearDrops(t, true); glossyBlob(mx, my + 2, 7, 6 + Math.abs(Math.sin(t / 110)) * 2, true); return true;
+    case 'beaming': realEye(E.L, 0, -1, 1.1, t); realEye(E.R, 0, -1, 1.1, t); blush(.55, 1.1); smile(11, 1.2); sparkles(t, 5); return true;
+    case 'starstruck': realEye(E.L, 0, 0, 1.1, t, 'star'); realEye(E.R, 0, 0, 1.1, t, 'star'); smile(10, 1.3); sparkles(t, 6); return true;
+    case 'lovestruck': realEye(E.L, 0, 0, 1.08, t, 'heart'); realEye(E.R, 0, 0, 1.08, t, 'heart'); blush(.6, 1.2); smile(9, .9); floatHearts(t); return true;
+    case 'pout': realEye(E.L, 4, 0, 1, t); realEye(E.R, 4, 0, 1, t); brows(-3, 3); cx.save(); cx.fillStyle = 'rgba(255,255,255,.12)';
+      [[E.L.c[0] - 8, 24], [E.R.c[0] + 12, 22]].forEach(([x, y]) => { cx.beginPath(); cx.arc(x, y, 10, 0, 7); cx.fill(); }); cx.restore(); blush(.45, 1.3); glossyBlob(mx + 2, my + 1, 3, 2.6); return true;
+    case 'smug': realEye(E.L, 5, 1, 1, t); realEye(E.R, 5, 1, 1, t); lid(E.L, .48, -.08); lid(E.R, .48, .08);
+      cx.save(); cx.strokeStyle = '#0a0612'; cx.lineWidth = 3; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(mx - 7, my + 1); cx.quadraticCurveTo(mx + 1, my + 5, mx + 9, my - 4); cx.stroke(); cx.restore(); return true;
+    case 'nervous': realEye(E.L, Math.sin(t / 90) * 3, 0, .98, t); realEye(E.R, Math.sin(t / 90) * 3, 0, .98, t); brows(3, -3); wavy(8);
+      cx.save(); cx.fillStyle = '#a8e4ff'; const sy = -R * .55 + (t / 30 % 14); cx.beginPath(); cx.moveTo(R * .55, sy - 6); cx.quadraticCurveTo(R * .55 + 5, sy + 3, R * .55, sy + 6); cx.quadraticCurveTo(R * .55 - 5, sy + 3, R * .55, sy - 6); cx.fill(); cx.restore(); return true;
+    case 'mischief': realEye(E.L, 3, 0, 1, t); realEye(E.R, 3, 0, 1, t); lid(E.L, .42, .12); lid(E.R, .42, -.12); brows(-3, 3, -2); smile(10, .4); sparkles(t, 2, '200,160,255'); return true;
+  }
+  return false;
+}
 function drawRealFace(t){
+  if (S.moodUntil && now() > S.moodUntil) { S.moodUntil = 0; S.mood = 'happy'; }
+  if (!S.asleep && drawExpression(t)) return;
   if (t > S.nextBlink) { S.blinkAt = t; S.nextBlink = t + 2200 + Math.random() * 3500; }
   const blink = t - S.blinkAt < 130, m = S.mood, a = t < S.actionT ? S.action : null;
   const ex = Math.max(-1, Math.min(1, S.look.x)) * 4.5, ey = Math.max(-1, Math.min(1, S.look.y)) * 4 + (S.thinking ? -4 : 0);
   const special = S.dizzy > t ? 'swirl' : S.eyeStyle && S.eyeUntil > t ? S.eyeStyle : null;
   [['L', -1], ['R', 1]].forEach(([k, side]) => {
     const e = FACE[k], big = m === 'excited' ? 1.08 : m === 'curious' && side === 1 ? 1.07 : 1;
-    if (special && !S.asleep) { realEye(e, 0, 0, 1, t); return window.PET?.drawEye(cx, special, e.c[0], e.c[1], t); }
+    if (special && !S.asleep) { if (FACE.hideEyes) return; realEye(e, 0, 0, 1, t); return window.PET?.drawEye(cx, special, e.c[0], e.c[1], t); }
     const shut = S.asleep || blink || (a === 'wink' && side === 1);
     if (shut) return shutEye(e, false);
     if (m === 'happy' && (a === 'wave' || a === 'cheer') || m === 'proud' && side === 1) return shutEye(e, true);
@@ -295,21 +528,48 @@ function drawHeadset(t){
 }
 const HANDS = {}; ['five', 'fist', 'ok', 'shaka', 'point', 'offer', 'spread', 'walk'].forEach(n => { const i = new Image(); i.src = `hands/${n}.png`; HANDS[n] = i; });
 window.HANDPOS = { x: HX + R + 16, y: HY + 4 };
+// Each gesture is placed the way a real hand would make it. Rule: the wrist (cuff) points DOWN, as if an arm came up from
+// below; the hand sits where the gesture means something. rot turns the sticker so its cuff ends up at the bottom.
+//   five   wave / hi      beside the head on the right, palm out, waving from the wrist
+//   ok     agree          beside the cheek on the right
+//   fist   cheer          raised above the head on the right, pumping (sticker's cuff is on its right → turn 90°)
+//   shaka  cool / love    beside the head, thumb out, pinky up (cuff on its right → turn 90°)
+//   point  show           upper left, finger up toward the speech bubble (cuff on its left → turn −90°)
+//   offer  offer help     held out in front, below the chin, palm up
+//   spread dance / shrug  jazz hands: one on each side, fingers up
+const HAND_POSE = {                       // dx, dy = where the WRIST is (× head radius); rot turns the cuff to the bottom
+  five:   { dx: 1.22, dy: 0.22,  rot: 0,                  h: 0.92, anim: 'wave' },
+  ok:     { dx: 1.24, dy: 0.50,  rot: -0.08,              h: 0.88, anim: 'bob' },
+  fist:   { dx: 1.02, dy: -0.40, rot: Math.PI / 2,        h: 0.74, anim: 'pump' },
+  shaka:  { dx: 1.26, dy: 0.34,  rot: Math.PI / 2,        h: 0.80, anim: 'shake' },
+  point:  { dx: -1.12, dy: -0.05, rot: -Math.PI / 2 + 0.4, h: 0.80, anim: 'bob', mirror: false },
+  offer:  { dx: 0.72, dy: 0.98,  rot: 0.3,                h: 0.62, anim: 'bob', center: true },
+  spread: { dx: 1.24, dy: 0.30,  rot: Math.PI / 2 - 0.3,  h: 0.84, anim: 'jazz', both: true },
+};
 function drawHand(x, y, t){
-  const g = S.gesture || 'five', img = HANDS[g];
+  const g = S.gesture || 'five', img = HANDS[g], P = HAND_POSE[g] || HAND_POSE.five;
   if (!img?.complete || !img.naturalWidth) return drawHandSimple(x, y, t);
-  const k = Math.min(1, S.hand * 1.3), h = 56 * (g === 'offer' || g === 'walk' || g === 'point' || g === 'fist' ? .82 : 1), w = h * img.naturalWidth / img.naturalHeight;
-  let hx = x + R + 24, hy = y + 4 - k * 14, rot = 0;
-  if (g === 'five') rot = Math.sin(t / 110) * .45;                                 // waving
-  if (g === 'fist') hy -= Math.abs(Math.sin(t / 120)) * 9;                         // fist pump
-  if (g === 'ok' || g === 'shaka') rot = Math.sin(t / 260) * .12;
-  if (g === 'point') { rot = -.5 + Math.sin(t / 200) * .05; hx += 2; hy -= 10; }   // points up at the bubble
-  if (g === 'spread') { rot = Math.sin(t / 90) * .25; }                            // jazz hands
-  if (g === 'offer') { hx += 4; rot = Math.sin(t / 300) * .06; }
-  window.HANDPOS = { x: hx, y: hy };
-  cx.save(); cx.globalAlpha = k; cx.translate(hx, hy); cx.rotate(rot); cx.scale(.6 + .4 * k, .6 + .4 * k);
-  cx.shadowColor = 'rgba(0,15,60,.35)'; cx.shadowBlur = 6; cx.shadowOffsetY = 3;
-  cx.drawImage(img, -w / 2, -h / 2, w, h); cx.restore();
+  const k = Math.min(1, S.hand * 1.3), h = R * P.h, w = h * img.naturalWidth / img.naturalHeight;
+  const turned = Math.abs(Math.sin(P.rot)) > .7, vert = turned ? w : h;      // height once turned upright
+  const one = (side) => {
+    const ph = side > 0 ? 0 : 1.5;
+    let anim = 0, lift = 0;
+    if (P.anim === 'wave') anim = Math.sin(t / 110) * .42;                      // waves from the wrist
+    if (P.anim === 'pump') lift = Math.abs(Math.sin(t / 120)) * 10;             // fist pump
+    if (P.anim === 'shake') anim = Math.sin(t / 70) * .2;                       // hang-loose wiggle
+    if (P.anim === 'jazz') { anim = Math.sin(t / 80 + ph) * .22; lift = Math.abs(Math.sin(t / 160 + ph)) * 4; }
+    if (P.anim === 'bob') lift = Math.sin(t / 300) * 1.5;
+    const wx = x + R * P.dx * side, wy = y + R * P.dy - lift + (1 - k) * 16;    // the wrist
+    const sc = .6 + .4 * k;
+    cx.save(); cx.globalAlpha = k; cx.translate(wx, wy); if (side < 0) cx.scale(-1, 1);
+    cx.rotate(anim); cx.scale(sc, sc);
+    if (!P.center) cx.translate(0, -vert * .46);                               // the hand rises from the wrist
+    cx.rotate(P.rot);
+    cx.shadowColor = 'rgba(0,15,60,.35)'; cx.shadowBlur = 6; cx.shadowOffsetY = 3;
+    cx.drawImage(img, -w / 2, -h / 2, w, h); cx.restore();
+    if (side > 0) window.HANDPOS = { x: wx, y: wy - (P.center ? 0 : vert * .46) };
+  };
+  one(1); if (P.both) one(-1);                                                  // point has a negative dx: it sits on the left
 }
 function drawWalkHand(x, y, t){                                                  // little finger-walk under it while it strolls
   const img = HANDS.walk; if (!img?.complete || !img.naturalWidth) return;
@@ -341,7 +601,18 @@ let hideT = null, typeT = null, sticky = false;
 // they appear as an extra line under it, and the bubble goes back to "thinking" until the answer arrives.
 let pending = 0, thinkingHTML = '', noteT = null;
 const THINKING = '<span class="tag q">🧠 thinking about your question</span><br><span class="dots"><span>.</span><span>.</span><span>.</span></span>';
+let keepUntil = 0;                                                 // an answer / catch-up on screen: don't let chatter replace it
+// any update for her wakes the buddy up first (eyes open, not dim, not dozing), unless it's about sleeping or dreaming
+function wakeForUpdate(){
+  if (!S.asleep) { undim(); return; }
+  S.asleep = false; S.slipT = 0; undim(); B.wakeMe?.(); if (S.mood === 'sleepy') S.mood = 'excited'; act('jump'); S.antV += .9;
+}
 function show(html, { ms, stick = false, force = false } = {}){
+  if ((stick || force) && S.asleep) wakeForUpdate();
+  if (!force && !stick && now() < keepUntil && bubble.classList.contains('show')) {
+    const plain = String(html).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); if (plain) chipFlash(plain.slice(0, 46));
+    return false;
+  }
   if (pending > 0 && !force){
     clearTimeout(hideT); clearTimeout(noteT); clearInterval(typeT); sticky = true;
     bubble.innerHTML = thinkingHTML + `<div style="margin-top:6px;padding-top:6px;border-top:1.5px dashed #1d224033;font-size:13.5px">${html}</div>`;
@@ -353,12 +624,13 @@ function show(html, { ms, stick = false, force = false } = {}){
   document.getElementById('needs')?.classList.remove('show');
   bubble.innerHTML = html; bubble.classList.add('show'); tail.classList.add('show'); bubble.scrollTop = 0;
   if (!stick) hideT = setTimeout(hide, ms || 6000);
+  return true;
 }
-function hide(){ if (sticky) return; bubble.classList.remove('show'); tail.classList.remove('show'); }
+function hide(){ if (sticky) return; keepUntil = 0; bubble.classList.remove('show'); tail.classList.remove('show'); }
 function forceHide(){ if (pending > 0) { clearTimeout(noteT); bubble.innerHTML = thinkingHTML; bubble.classList.add('show'); tail.classList.add('show'); sticky = true; return; } sticky = false; hide(); }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function typewrite(text, prefix = '', ms, force = false){
-  show(prefix + '<span id="tw"></span>', { ms: ms || Math.max(5500, text.length * 75 + 2500), force });
+  if (show(prefix + '<span id="tw"></span>', { ms: ms || Math.max(5500, text.length * 75 + 2500), force }) === false) return false;
   const el = document.getElementById('tw'); let i = 0;
   typeT = setInterval(() => { i += 2; el.textContent = text.slice(0, i); if (i >= text.length) clearInterval(typeT); }, 22);
 }
@@ -367,13 +639,20 @@ function typewrite(text, prefix = '', ms, force = false){
 let audio = null, ac = null, an = null, data = null;
 // Voice rule: ElevenLabs speaks what matters (answers to you, reminders, meeting alerts, its own conversation starters,
 // welcome back, evolution day). Everything else (pet chatter, game lines, status) is a bubble only. No robot voice.
+// medium length out loud: whole sentences up to ~260 characters; the full answer stays in the bubble
+function spokenPart(text){
+  const t = String(text || '').trim(); if (t.length <= 300) return t;
+  const parts = t.match(/[^.!?…]+[.!?…]+[\s"”')]*|[^.!?…]+$/g) || [t]; let out = '';
+  for (const p of parts) { if (out && (out + p).length > 260) break; out += p; }
+  return out.trim() || t.slice(0, 260);
+}
 async function speak(text, mood, { silent = false, answer = false, important = false, kind = '' } = {}){
-  const voiced = !silent && text && !INFO.quiet && !window.PET?.muted() && (answer || important);
+  const voiced = !silent && text && !INFO.quiet && !INFO.voiceOff && !window.PET?.muted() && (answer || important);
   if (voiced) duck();
   stopSpeaking();
   if (!voiced) { if (!silent && text) setTimeout(afterSpeaking, Math.min(6000, 1500 + text.length * 45)); return; }
   if ((kind === 'meeting' || kind === 'reminder') && window.ANN) await ANN.chime(ANN.cfg.chime === 'none' ? 'dingdong' : ANN.cfg.chime, 'open', .2);   // a little ding first
-  const bytes = await B.tts(text, mood).catch(() => null);
+  const bytes = await B.tts(answer ? spokenPart(text) : text, mood).catch(() => null);
   if (bytes && bytes.byteLength){
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
     audio = new Audio(url);
@@ -394,13 +673,15 @@ setInterval(() => {                                     // mouth follows the rea
 // ---------- what the buddy says ----------
 function say({ text, mood, action, silent, interim, welcome, answer, choices, proactive, scene, show: showList, fx }){
   if (!text) return;
+  if (mood !== 'sleepy') wakeForUpdate();                         // it's telling her something: be awake for it
   if (!interim) S.busyUntil = Math.max(S.busyUntil || 0, now() + Math.max(4000, text.length * 65) + (silent ? 0 : 3000));
   S.thinking = interim ? true : pending > 0;
-  if (mood) S.mood = mood; if (action) act(action); else if (showList?.length) act('point');   // points at what it shows you
+  if (mood) setMood(mood); if (action) act(action); else if (showList?.length) act('point');   // points at what it shows you
   let extra = '';
   if (welcome?.recent) extra = `<div><span class="more" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">📋 where you left off</span><pre class="recent" hidden>${esc(welcome.recent)}</pre></div>`;
   if (interim) { const h = esc(text) + ' <span class="dots"><span>.</span><span>.</span><span>.</span></span>'; if (pending > 0) thinkingHTML = h; show(h, { stick: true, force: true }); speak(text, mood, { silent: true }); return; }   // "let me check…" while the Mind works: shown, not spoken
-  typewrite(text, '', welcome ? 14000 : undefined, !!answer);
+  typewrite(text, '', welcome ? 14000 : undefined, !!(answer || proactive || welcome));
+  if (answer || proactive || welcome) keepUntil = now() + (welcome ? 14000 : Math.max(8000, text.length * 75 + 2500));
   if (proactive) {
     window.SCENES?.react({ text, scene, show: showList, fx }, '');
     const list = (choices && choices.length ? choices : ['Sure!', 'Not now']).slice(0, 3);
@@ -417,7 +698,14 @@ async function askMind(text, { spoken = false } = {}){
   if (S.asleep) { B.wakeMe?.(); undim(); S.asleep = false; S.slipT = 0; }
   if (!spoken) { followups = 0; convo = false; }
   if (window.PET && await PET.local(text, { spoken })) return;
-  convo = spoken; S.thinking = true; S.mood = 'curious'; stopSpeaking();
+  convo = spoken; S.thinking = true; stopSpeaking();
+  // it reacts to how you talk to it before the Mind even answers
+  const feel = String(text).toLowerCase();
+  if (/\b(cute|adorable|so smart|love you|you'?re the best|best buddy|good job|well done|proud of you|you nailed|amazing|genius|i like your|thank you so much)\b/.test(feel)) { setMood(Math.random() < .5 ? 'shy' : 'beaming', 3500); window.PET?.sfx?.('giggle'); }
+  else if (/(ha){2,}|he(he)+|lol|lmao|wkwk|😂|🤣|so funny/.test(feel)) setMood('giggle', 3000);
+  else if (/\b(i'?m sad|so sad|i miss|lonely|crying|i cried|bad day|heartbroken|passed away|rip|sakit|sedih)\b/.test(feel)) setMood('teary', 4000);
+  else if (/\b(hide|peekaboo|peek a boo|cilukba|ciluk ba)\b/.test(feel)) setMood('hide', 3500);
+  else S.mood = 'curious';
   pending++; thinkingHTML = THINKING;
   show(THINKING, { stick: true, force: true });
   const slow1 = setTimeout(() => { if (pending > 0) { thinkingHTML = '<span class="tag q">🧠 still working on it</span><br>Looking things up takes a moment <span class="dots"><span>.</span><span>.</span><span>.</span></span>'; if (!bubble.querySelector('button')) bubble.innerHTML = thinkingHTML; } }, 20000);
@@ -487,6 +775,7 @@ bubble.addEventListener('click', e => {
     else { B.initiativeFeedback?.('yes'); askMind(c); }
     return; }
   if (b.dataset.rps || b.dataset.quiz || b.dataset.wyr || (b.dataset.pet && b.dataset.pet !== 'later')) return;   // game buttons: pet.js handles them
+  if (b.dataset.studio) { B.studio?.(); forceHide(); return; }
   if (b.dataset.join) B.open(b.dataset.join);
   if (b.dataset.yes) B.answer(b.dataset.yes, true);
   if (b.dataset.no) B.answer(b.dataset.no, false);
@@ -661,19 +950,22 @@ const TOP = () => cv.getBoundingClientRect().top;      // canvas sits at the bot
 const overHead = (x, y) => { y -= TOP(); return (x - HX) ** 2 + (y - HY) ** 2 < (R + 22) ** 2 || (x > HX + 20 && x < HX + 125 && y > 20 && y < 110); };
 let hovering = false;
 addEventListener('mousemove', e => {
-  const over = overHead(e.clientX, e.clientY) || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
+  const onBox = window.PET?.boxHit?.(e.clientX, e.clientY - TOP()); document.body.style.cursor = onBox || overMic(e.clientX, e.clientY) ? 'pointer' : '';
+  const over = overHead(e.clientX, e.clientY) || onBox || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
   if (over !== hovering) { hovering = over; B.hover(over); }
 });
 const hit = (el, e) => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
 let drag = null;
-addEventListener('mousedown', e => { if (e.button !== 0 || !overHead(e.clientX, e.clientY)) return; lastTouchUI = now(); drag = { x: e.screenX, y: e.screenY, moved: 0, hist: [], turns: 0, lastDir: null }; });
-addEventListener('mousemove', e => { if (!drag) { window.PET?.hoverMove(e, overHead(e.clientX, e.clientY)); return; }
+addEventListener('mousedown', e => { if (e.button === 0 && window.PET?.boxHit?.(e.clientX, e.clientY - TOP())) { window.PET.openBox(); return; }   // click the gift box to open it
+  if (e.button !== 0 || !(overHead(e.clientX, e.clientY) || overMic(e.clientX, e.clientY))) return; lastTouchUI = now(); drag = { x: e.screenX, y: e.screenY, moved: 0, hist: [], turns: 0, lastDir: null }; });
+addEventListener('mousemove', e => { if (!drag) { window.PET?.hoverMove(e, overHead(e.clientX, e.clientY) && !overMic(e.clientX, e.clientY)); return; }   // the mic is a button, not a tickle spot
   const dx = e.screenX - drag.x, dy = e.screenY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy);
   if (drag.moved > 4) { B.drag(dx, dy); drag.x = e.screenX; drag.y = e.screenY;
     drag.hist.push({ t: now(), x: e.screenX, y: e.screenY }); if (drag.hist.length > 8) drag.hist.shift();
     const dir = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 2 * Math.sign(dy); if (drag.lastDir !== null && dir !== drag.lastDir && Math.abs(dx) + Math.abs(dy) > 6) drag.turns++; drag.lastDir = dir;
     S.antV += (dx + dy) * .004; } });
-const overMic = (x, y) => { y -= TOP(); return (x - (HX - R * .36)) ** 2 + (y - (HY + R * .62)) ** 2 < 17 ** 2; };
+// the orange foam mic on the 3D body (FACE.mic is measured from the artwork); a generous oval so it's easy to hit
+const overMic = (x, y) => { y -= TOP(); const [mx, my] = FACE.mic; return ((x - HX - mx) / 26) ** 2 + ((y - HY - my) / 20) ** 2 < 1; };
 addEventListener('mouseup', e => {
   if (drag && drag.moved <= 4) { if (overMic(e.clientX, e.clientY) && !S.asleep) micPressed(); else if (window.PET?.overHand(e.clientX, e.clientY - TOP())) PET.highFive(); else poke(); }
   else if (drag) { const h = drag.hist, a = h[0], b = h[h.length - 1]; const dt = b && a ? (b.t - a.t) / 16 : 0;

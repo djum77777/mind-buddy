@@ -8,8 +8,37 @@
   html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none;font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:#e8f4ff}
   #bg{position:absolute;inset:0;width:100%;height:100%}
   #drag{position:absolute;left:40px;right:60px;top:8px;height:30px;-webkit-app-region:drag;z-index:5}
-  #close{position:absolute;right:26px;top:22px;width:24px;height:24px;border-radius:50%;border:1px solid #9fe6ff66;background:#0a1440aa;color:#bfe9ff;font-size:13px;cursor:pointer;z-index:6;line-height:20px;padding:0}
-  #close:hover{background:#ff4f8b55;color:#fff}
+  #wbtns{position:absolute;right:24px;top:20px;display:flex;gap:6px;z-index:6}
+  .wb{width:24px;height:24px;border-radius:50%;border:1px solid #9fe6ff66;background:#0a1440aa;color:#bfe9ff;font-size:12px;cursor:pointer;line-height:20px;padding:0}
+  .wb:hover{background:#3fb5ff44;color:#fff} #close:hover{background:#ff4f8b55}
+  #drag{right:110px}
+  /* radio panel (right side, instead of lyrics) */
+  #radioPanel{display:none;flex-direction:column;gap:9px;min-height:0;min-width:0;overflow:hidden}
+  body.radio #radioPanel{display:flex} body.radio #lyrics{display:none}
+  .row{display:flex;gap:8px;align-items:center}
+  select{flex:1;min-width:0;height:34px;border-radius:10px;border:1px solid #9fe6ff55;background:#0b1850;color:#e8f4ff;font:13px inherit;padding:0 8px;outline:none}
+  .pill{height:34px;border-radius:10px;border:1px solid #9fe6ff55;background:#0b1850aa;color:#e8f4ff;font:600 12.5px inherit;padding:0 12px;cursor:pointer;white-space:nowrap;transition:.15s}
+  .pill:hover{border-color:#e6b8ff;box-shadow:0 0 14px #b48cff66} .pill.on{background:linear-gradient(135deg,#ff5fa8,#9a6bff);border-color:transparent;box-shadow:0 0 16px #ff7ad988}
+  #rstatus{flex:1;min-width:0;font-size:12px;color:#9fb8e8;min-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #favHead{font-size:10.5px;font-weight:700;letter-spacing:.18em;color:#ffb8e6;margin-top:2px}
+  #favs{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px}
+  #favs::-webkit-scrollbar{width:6px} #favs::-webkit-scrollbar-thumb{background:#9fe6ff44;border-radius:3px}
+  .fav{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:#0b185088;border:1px solid #9fe6ff22;cursor:pointer;font-size:12.5px}
+  .fav:hover{border-color:#9fe6ff77} .fav.cur{border-color:#ff9bd0;box-shadow:0 0 12px #ff7ad955}
+  .fav img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:#16236b} .fav .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fav .cc{font-size:10.5px;color:#8fb0e8} .fav .x{border:0;background:none;color:#8fb0e8;cursor:pointer;font-size:13px;padding:0 2px} .fav .x:hover{color:#ff7aa8}
+  #favEmpty{font-size:12px;color:#7f97c8;line-height:1.45}
+  .pill#star.on{background:#0b1850aa;color:#ffd84d;border-color:#ffd84d88;box-shadow:0 0 12px #ffd84d55}
+  /* one-line mode */
+  #mini{display:none;position:absolute;left:24px;right:24px;top:20px;bottom:20px;align-items:center;gap:8px;z-index:4}
+  body.mini #ui, body.mini #drag{display:none} body.mini #mini{display:flex} body.mini #wbtns{display:none}
+  #mini .logo{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#16236b;box-shadow:0 0 12px #ff7ad966;flex:none}
+  #mini .np{flex:1;min-width:0;-webkit-app-region:drag;cursor:grab} #mini .t{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 10px #7ad7ff88}
+  #mini .s{font-size:11px;color:#9fb8e8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #mini button{width:30px;height:30px;flex:none;border-radius:50%;border:1px solid #9fe6ff55;background:#0b1850aa;color:#e8f4ff;font-size:12px;cursor:pointer;padding:0}
+  #mini button:hover{border-color:#e6b8ff;box-shadow:0 0 12px #b48cff88} #mini #mPlay{background:linear-gradient(135deg,#2fb6ff,#9a6bff);border-color:transparent}
+  #mini button.on{background:linear-gradient(135deg,#ff5fa8,#9a6bff);border-color:transparent} #mini #mStar.on{background:#0b1850aa;color:#ffd84d;border-color:#ffd84d88}
+  #mini .logo:not([src]){background:radial-gradient(circle at 35% 30%,#ff9be6,#7a5cff 60%,#2a1a6b);}
   #ui{position:absolute;left:30px;right:30px;top:24px;bottom:24px;display:grid;grid-template-columns:262px 1fr;grid-template-rows:auto 1fr auto;gap:12px 18px;z-index:2}
   #head{grid-column:1/3;display:flex;align-items:center;gap:10px;min-height:34px;padding-right:34px}
   #badge{font-size:10px;font-weight:700;letter-spacing:.2em;padding:4px 10px;border-radius:99px;border:1px solid #9fe6ff66;color:#9fe6ff;box-shadow:0 0 12px #3fb5ff44;white-space:nowrap}
@@ -38,14 +67,23 @@
 </head>
 <body>
 <canvas id="bg"></canvas>
-<div id="drag"></div><button id="close" title="Close">✕</button>
+<div id="drag"></div><div id="wbtns"><button class="wb" id="min" title="Minimize">—</button><button class="wb" id="one" title="One-line player">▭</button><button class="wb" id="close" title="Close">✕</button></div>
 <div id="ui">
   <div id="head"><span id="badge">MUSIC</span><div id="np"><div id="title">Buddy Music</div><div id="sub">Ask me to play something</div></div></div>
   <div id="media"><div id="yt"></div><div id="radioArt"><canvas id="viz"></canvas><img id="logo" alt=""></div></div>
   <div id="lyrics"><div id="lines"></div><div id="msg">♪</div></div>
+  <div id="radioPanel">
+    <div class="row"><select id="country" title="Country"><option value="">🌍 Pick a country…</option></select><button class="pill" id="scan" title="Auto-tune: hop through stations until you hear one you like">📡 Auto-tune</button></div>
+    <div class="row"><button class="pill" id="star" title="Save this station to your favourites">☆ Save station</button><div id="rstatus"></div></div>
+    <div id="favHead">⭐ FAVOURITES</div>
+    <div id="favs"></div>
+  </div>
   <div id="ctrl"><button id="prev" title="Previous">⏮</button><button id="play" title="Play / pause">⏯</button><button id="next" title="Next">⏭</button>
     <span style="font-size:13px">🔊</span><input id="vol" type="range" min="0" max="100" value="70"><div id="next-up"></div></div>
 </div>
+<div id="mini"><img class="logo" id="mLogo" alt=""><div class="np"><div class="t" id="mTitle">Buddy Radio</div><div class="s" id="mSub">Pick a station</div></div>
+  <button id="mPrev" title="Previous">⏮</button><button id="mPlay" title="Play / pause">▶</button><button id="mNext" title="Next">⏭</button>
+  <button id="mStar" title="Save to favourites">☆</button><button id="mScan" title="Auto-tune">📡</button><button id="mBig" title="Full player">⤢</button><button id="mMin" title="Minimize">—</button><button id="mClose" title="Close">✕</button></div>
 <script src="music.js"></script>
 </body>
 </html>

@@ -1,2 +1,19 @@
 node_modules
 .env
+
+# private: never in the repo
+My Buddy Guidebook.pdf
+*.pdf
+IDEAS.md
+
+# old full-costume pictures, replaced by merch layers (renderer/layers)
+renderer/costumes/beanie.png
+renderer/costumes/beanie-hs.png
+renderer/costumes/bowtie.png
+renderer/costumes/bowtie-hs.png
+renderer/costumes/koi-beret.png
+renderer/costumes/koi-beret-hs.png
+renderer/costumes/sunset-cap.png
+renderer/costumes/sunset-cap-hs.png
+renderer/costumes/shades.png
+renderer/costumes/shades-hs.png

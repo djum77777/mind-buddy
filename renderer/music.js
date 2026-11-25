@@ -8,7 +8,7 @@ let mode = null, results = [], idx = 0, stations = [], sIdx = 0, player = null, 
 const audio = new Audio(); audio.preload = 'none';
 
 // ---------- status + lyrics display ----------
-function setNow(t, s, kind){ titleEl.textContent = t || ''; subEl.textContent = s || ''; badge.textContent = kind === 'radio' ? 'RADIO · LIVE' : kind === 'yt' ? 'YOUTUBE' : 'MUSIC'; badge.className = kind === 'radio' ? 'radio' : ''; }
+function setNow(t, s, kind){ titleEl.textContent = t || ''; subEl.textContent = s || ''; $('mTitle').textContent = t || 'Buddy Radio'; $('mSub').textContent = s || ''; document.body.classList.toggle('radio', kind !== 'yt'); badge.textContent = kind === 'radio' ? 'RADIO · LIVE' : kind === 'yt' ? 'YOUTUBE' : 'MUSIC'; badge.className = kind === 'radio' ? 'radio' : ''; }
 function message(t){ linesEl.innerHTML = ''; lyr = []; cur = -1; msgEl.textContent = t; msgEl.style.display = 'flex'; }
 function showLyrics(list){
   lyr = list; cur = -1; msgEl.style.display = list.length ? 'none' : 'flex';
@@ -78,11 +78,13 @@ function tune(){
   setNow(s.name, [s.country, s.language, s.tags.join(' · ')].filter(Boolean).join(' — '), 'radio');
   nextUp.textContent = stations[sIdx + 1] ? 'Next station: ' + stations[sIdx + 1].name : '';
   const logo = $('logo'); logo.style.display = s.favicon ? 'block' : 'none'; logo.src = s.favicon || ''; logo.onerror = () => logo.style.display = 'none';
+  const ml = $('mLogo'); ml.onerror = () => ml.removeAttribute('src'); if (s.favicon) ml.src = s.favicon; else ml.removeAttribute('src'); renderFavs(); rstatus(scanning ? `📡 Scanning… ${sIdx + 1} of ${stations.length}, tap Stop to stay` : '');
   message('📻 Live radio: ' + s.name + (s.bitrate ? ` · ${s.bitrate} kbps` : '')); msgEl.style.display = 'flex';
   relayed = false; audio.src = s.url; audio.volume = vol / 100; audio.play().then(() => setPlaying(true)).catch(e => { if (e?.name === 'AbortError') return; if (viaRelay('play() refused: ' + (e?.name || ''))) return; M.log?.('play() refused: ' + (e?.name || '') + ' ' + (e?.message || '') + ' — ' + s.name); message('That station didn\'t answer, trying another…'); setTimeout(next, 600); });
 }
 audio.onerror = () => { if (mode === 'radio' && audio.src) { if (viaRelay('direct play failed (error ' + (audio.error?.code || '?') + ')')) return; const s = stations[sIdx]; M.log?.('could not play: ' + (s?.name || '') + ' ' + (s?.url || '') + ' (error ' + (audio.error?.code || '?') + ')'); message('That station didn\'t answer, trying another…'); setTimeout(next, 600); } };
-audio.onplaying = () => { clearTimeout(stallT); tried = 0; if (mode === 'radio') { const s = stations[sIdx]; message('📻 Live: ' + (s?.name || '')); M.log?.('playing: ' + (s?.name || '') + ' ' + (s?.url || '')); } };
+audio.onplaying = () => { clearTimeout(stallT); tried = 0; if (mode === 'radio') { const s = stations[sIdx]; message('📻 Live: ' + (s?.name || '')); M.log?.('playing: ' + (s?.name || '') + ' ' + (s?.url || ''));
+  clearTimeout(scanT); if (scanning) scanT = setTimeout(() => { if (scanning) { sIdx = (sIdx + 1) % stations.length; tune(); } }, SCAN_MS); } };
 function stopRadio(){ clearTimeout(stallT); audio.pause(); audio.removeAttribute('src'); audio.load(); }
 
 // ---------- ducking: music goes quiet while you talk to the buddy (and while it answers), then fades back ----------
@@ -96,16 +98,72 @@ function duck(on){
 }
 
 // ---------- controls ----------
-function setPlaying(p){ playing = p; $('play').textContent = p ? '⏸' : '▶'; state(); }
+function setPlaying(p){ playing = p; $('play').textContent = p ? '⏸' : '▶'; $('mPlay').textContent = p ? '⏸' : '▶'; state(); }
 function toggle(){ if (mode === 'yt' && player) (playing ? player.pauseVideo() : player.playVideo()); if (mode === 'radio') (playing ? (audio.pause(), setPlaying(false)) : audio.play().then(() => setPlaying(true))); }
 function next(){ if (mode === 'yt' && results.length) { idx = (idx + 1) % results.length; loadVideo(); } if (mode === 'radio' && stations.length) { sIdx = (sIdx + 1) % stations.length; tune(); } }
 function prev(){ if (mode === 'yt' && results.length) { idx = (idx - 1 + results.length) % results.length; loadVideo(); } if (mode === 'radio' && stations.length) { sIdx = (sIdx - 1 + stations.length) % stations.length; tune(); } }
 function stop(){ if (player?.stopVideo) player.stopVideo(); stopRadio(); setPlaying(false); M.close(); }
-function state(){ const t = mode === 'yt' ? results[idx] : stations[sIdx]; M.state?.({ playing, kind: mode, title: mode === 'yt' ? (t?.track || t?.title) : t?.name, artist: mode === 'yt' ? t?.artist : t?.country }); }
-$('play').onclick = toggle; $('next').onclick = next; $('prev').onclick = prev; $('close').onclick = stop;
+function state(){ const t = mode === 'yt' ? results[idx] : stations[sIdx]; M.state?.({ playing, kind: mode, title: mode === 'yt' ? (t?.track || t?.title) : t?.name, artist: mode === 'yt' ? t?.artist : t?.country, station: mode === 'radio' && t ? { id: t.id, name: t.name, url: t.url, favicon: t.favicon, country: t.country, tags: t.tags } : null }); }
+// ---------- radio player extras: favourites, country picker, auto-tune, one-line mode ----------
+let favs = [], scanning = false, scanT = null, compact = false; const SCAN_MS = 8000;
+const curStation = () => mode === 'radio' ? stations[sIdx] : null;
+const isFav = st => !!st && favs.some(f => f.url === st.url || f.name === st.name);
+function rstatus(t){ $('rstatus').textContent = t || ''; }
+function renderFavs(){
+  const box = $('favs'), cs = curStation();
+  box.innerHTML = favs.length ? favs.map((f, i) => `<div class="fav${cs && cs.url === f.url ? ' cur' : ''}" data-i="${i}">${f.favicon ? `<img src="${esc(f.favicon)}" onerror="this.removeAttribute('src')">` : '<img>'}<span class="nm">${esc(f.name)}</span><span class="cc">${esc(f.country || '')}</span><button class="x" data-x="${i}" title="Remove">✕</button></div>`).join('')
+    : '<div id="favEmpty">No favourites yet. Play a station you love and tap ☆ Save station, or say "save this as my favourite".</div>';
+  const on = isFav(cs); $('star').classList.toggle('on', on); $('star').textContent = on ? '★ Saved' : '☆ Save station'; $('mStar').classList.toggle('on', on); $('mStar').textContent = on ? '★' : '☆';
+}
+async function loadFavs(){ favs = (await M.favs?.().catch(() => [])) || []; renderFavs(); }
+async function toggleStar(){
+  const cs = curStation(); if (!cs) { rstatus('Play a station first, then save it ⭐'); return; }
+  favs = isFav(cs) ? await M.favRemove(favs.find(f => f.url === cs.url || f.name === cs.name).url) : await M.favAdd(cs);
+  renderFavs(); rstatus(isFav(cs) ? '⭐ Saved to your favourites' : 'Removed from favourites');
+}
+function playList(list, i, label){
+  if (player?.stopVideo) player.stopVideo(); mode = 'radio'; $('yt').style.display = 'none'; $('radioArt').style.display = 'flex';
+  stations = list; sIdx = Math.max(0, Math.min(list.length - 1, i || 0)); tried = 0; if (label) rstatus(label); tune();
+}
+async function playCountry(code){
+  if (!code) return; stopScan(); const name = $('country').selectedOptions[0]?.textContent || code;
+  setNow('Tuning in…', name, 'radio'); rstatus('📡 Finding stations in ' + name + '…');
+  const r = await M.country(code).catch(e => ({ error: e.message }));
+  if (r?.error || !r?.items?.length) { rstatus(r?.error === 'RADIO_DIRECTORY_UNREACHABLE' ? 'The radio directory is unreachable right now.' : 'No playable stations found there, try another country.'); return; }
+  playList(r.items, 0, `${r.items.length} stations in ${name}`);
+}
+const flag = cc => String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397 + c.charCodeAt(0)));
+async function loadCountries(pick){
+  if ($('country').options.length > 1) { if (pick) $('country').value = pick; return; }
+  const r = await M.countries?.().catch(() => null); if (!r?.items?.length) return;
+  $('country').insertAdjacentHTML('beforeend', r.items.map(c => `<option value="${c.code}">${flag(c.code)} ${esc(c.name)} (${c.count})</option>`).join(''));
+  if (pick) $('country').value = pick;
+}
+function startScan(){
+  if (mode !== 'radio' || !stations.length) { const cc = $('country').value; if (cc) { playCountry(cc).then(() => startScan()); } else rstatus('Pick a country first, then auto-tune 📡'); return; }
+  scanning = true; $('scan').classList.add('on'); $('scan').textContent = '✋ Stop here'; $('mScan').classList.add('on');
+  rstatus(`📡 Scanning… tap Stop to stay`); sIdx = (sIdx + 1) % stations.length; tune();
+}
+function stopScan(msg){ if (!scanning) return; scanning = false; clearTimeout(scanT); $('scan').classList.remove('on'); $('scan').textContent = '📡 Auto-tune'; $('mScan').classList.remove('on'); rstatus(msg || ''); }
+function setCompact(on, tell = true){ compact = !!on; document.body.classList.toggle('mini', compact); if (tell) M.compact?.(compact); setTimeout(fit, 60); }
+const manual = fn => () => { stopScan(); fn(); };
+$('play').onclick = manual(toggle); $('next').onclick = manual(next); $('prev').onclick = manual(prev); $('close').onclick = stop;
+$('mPlay').onclick = manual(toggle); $('mNext').onclick = manual(next); $('mPrev').onclick = manual(prev); $('mClose').onclick = stop;
+$('star').onclick = toggleStar; $('mStar').onclick = toggleStar;
+$('scan').onclick = () => scanning ? stopScan('✋ Staying on ' + (curStation()?.name || 'this station')) : startScan();
+$('mScan').onclick = $('scan').onclick;
+$('country').onchange = e => playCountry(e.target.value);
+$('favs').onclick = e => { const x = e.target.closest('[data-x]'); if (x) { e.stopPropagation(); const f = favs[+x.dataset.x]; M.favRemove(f.url).then(l => { favs = l || []; renderFavs(); }); return; }
+  const row = e.target.closest('.fav'); if (row) { stopScan(); playList(favs.slice(), +row.dataset.i, '⭐ Your favourites'); } };
+$('min').onclick = () => M.minimize?.(); $('mMin').onclick = () => M.minimize?.();
+$('one').onclick = () => setCompact(true); $('mBig').onclick = () => setCompact(false);
+(async () => { const p = await M.prefs?.().catch(() => null); if (p?.compact) setCompact(true, false); loadFavs(); loadCountries(p?.country || ''); document.body.classList.add('radio'); })();
 $('vol').oninput = e => { vol = Number(e.target.value); if (!ducked) setOut(vol); };
 M.onCommand(cmd => {
+  if (cmd.op === 'yt' || cmd.op === 'radio' || cmd.op === 'favs') stopScan();
   if (cmd.op === 'yt') playYT(cmd.arg); else if (cmd.op === 'radio') playRadio(cmd.arg);
+  else if (cmd.op === 'favs') { (favs.length ? Promise.resolve() : loadFavs()).then(() => favs.length ? playList(favs.slice(), Number(cmd.arg) || 0, '⭐ Your favourites') : rstatus('No favourites saved yet ⭐')); }
+  else if (cmd.op === 'ui') { if (!mode) { setNow('Buddy Radio', 'Pick a country, auto-tune, or tap a favourite', 'radio'); message('📻'); } }
   else if (cmd.op === 'pause') { if (playing) toggle(); } else if (cmd.op === 'resume') { if (!playing) toggle(); }
   else if (cmd.op === 'toggle') toggle(); else if (cmd.op === 'next') next(); else if (cmd.op === 'prev') prev(); else if (cmd.op === 'stop') stop();
   else if (cmd.op === 'duck') duck(true); else if (cmd.op === 'mute') duck('mute'); else if (cmd.op === 'unduck') duck(false);
@@ -146,6 +204,11 @@ function mockMusic(){
   const h = []; return { youtube: async q => ({ items: [{ id: 'dQw4w9WgXcQ', title: 'Demo - Song', artist: 'Demo Artist', track: 'Demo Song', duration: 200 }] }),
     lyrics: async () => ({ synced: [{ t: 0, text: '♪' }, { t: 2, text: 'Lyric line one' }, { t: 4, text: 'Lyric line two' }, { t: 6, text: 'Lyric line three' }, { t: 8, text: 'Lyric line four' }] }),
     radio: async q => ({ items: [{ id: 'r1', name: 'Smooth Jazz Lounge', url: 'data:audio/mp3;base64,', favicon: '', country: 'Indonesia', tags: ['jazz', 'smooth'] }] }),
+    countries: async () => ({ items: [{ code: 'MY', name: 'Malaysia', count: 312 }, { code: 'ID', name: 'Indonesia', count: 1450 }, { code: 'SG', name: 'Singapore', count: 88 }] }),
+    country: async code => ({ items: Array.from({ length: 12 }, (_, i) => ({ id: 'c' + i, name: ['988 FM', 'Fly FM', 'Hitz', 'Era FM', 'Mix FM', 'Lite FM', 'Sinar', 'Melody FM', 'Suria', 'Red FM', 'Hot FM', 'One FM'][i], url: 'data:audio/mp3;base64,', favicon: '', country: 'Malaysia', tags: ['pop'] })) }),
+    _f: [{ id: 'f1', name: '988 FM', url: 'u1', country: 'Malaysia' }, { id: 'f2', name: 'Prambors FM', url: 'u2', country: 'Indonesia' }],
+    favs: async function(){ return this._f; }, favAdd: async function(st){ this._f = [st, ...this._f]; return this._f; }, favRemove: async function(u){ this._f = this._f.filter(f => f.url !== u); return this._f; },
+    prefs: async () => ({ country: 'MY', compact: false }), minimize: () => (window.__min = true), compact: on => (window.__compact = on),
     state: s => (window.__states ||= []).push(s), close: () => { window.__closed = true; }, onCommand: fn => (window.__cmd = fn) };
 }
 })();

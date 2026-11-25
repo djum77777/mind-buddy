@@ -1,0 +1,11 @@
+{
+ "duckbill": {
+  "id": "duckbill",
+  "name": "Duck Bill",
+  "file": "accessories/duckbill.png",
+  "slot": "face",
+  "width": 1.4,
+  "dy": 0.06,
+  "talk": "flap"
+ }
+}

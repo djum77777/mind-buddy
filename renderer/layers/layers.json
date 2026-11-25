@@ -1,0 +1,67 @@
+{
+ "sunset-cap": {
+  "id": "sunset-cap",
+  "name": "Sunset Trail Cap",
+  "slot": "head",
+  "file": "layers/sunset-cap.png",
+  "from": "sunset-cap",
+  "remakeOf": "evo:sunset-trail-cap"
+ },
+ "koi-beret": {
+  "id": "koi-beret",
+  "name": "Lantern Koi Beret",
+  "slot": "head",
+  "file": "layers/koi-beret.png",
+  "from": "koi-beret",
+  "remakeOf": "evo:lantern-koi-beret"
+ },
+ "beanie": {
+  "id": "beanie",
+  "name": "Cosy Beanie",
+  "slot": "head",
+  "file": "layers/beanie.png",
+  "from": "beanie",
+  "remakeOf": "beanie"
+ },
+ "bowtie": {
+  "id": "bowtie",
+  "name": "Bow Tie",
+  "slot": "neck",
+  "file": "layers/bowtie.png",
+  "from": "bowtie",
+  "remakeOf": "bowtie"
+ },
+ "shades": {
+  "id": "shades",
+  "name": "Cool Shades",
+  "slot": "eyes",
+  "file": "layers/shades.png",
+  "from": "shades",
+  "remakeOf": "shades",
+  "hideEyes": true
+ },
+ "party-hat": {
+  "id": "party-hat",
+  "name": "Party Hat",
+  "slot": "head",
+  "file": "layers/party-hat.png",
+  "from": "party",
+  "remakeOf": "party"
+ },
+ "remake-flower": {
+  "id": "remake-flower",
+  "name": "Flower",
+  "slot": "head",
+  "file": "layers/remake-flower.png",
+  "from": "remake-flower",
+  "remakeOf": "flower"
+ },
+ "remake-crown": {
+  "id": "remake-crown",
+  "name": "Crown",
+  "slot": "head",
+  "file": "layers/remake-crown.png",
+  "from": "remake-crown",
+  "remakeOf": "crown"
+ }
+}

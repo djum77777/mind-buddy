@@ -6,7 +6,7 @@
 //   usage [day|week|month]   which tools used the most cognition
 //   skills | apps       what the Mind has equipped
 //   bazaar "<search>"   find skills and apps to add (e.g. bazaar "weather")
-//   equip-skill <id>    / equip-app <id>   add one to your Mind
+//   equip-skill <id>    / equip-app <id>   add one to your Mind (add --artist for the drawing Mind)
 //   history [n]         the last n messages between the buddy and your Mind (default 10)
 //   ask "<message>"     send one message on a separate test chat and print the reply
 //   selftest            3 quick checks that your Mind follows the buddy's rules (uses 3 messages)
@@ -47,10 +47,11 @@ const items = j => Array.isArray(j) ? j : j?.items || j?.data || j?.minds || j?.
 let mindIdCache = null;
 function mindId(){
   if (mindIdCache) return mindIdCache;
-  const ref = (env.MIND_ID || '').trim();
+  const ref = (ARTIST ? (env.DRAW_MIND_ID || '') : (env.MIND_ID || '')).trim();
+  if (ARTIST && !ref) { out('Set DRAW_MIND_ID=<your drawing Mind\'s name> in .env first.'); process.exit(1); }
   if (/^[0-9a-f-]{30,}$/i.test(ref)) return (mindIdCache = ref);
   const r = minds(['list'], { quiet: true }), list = items(r.json);
-  const m = list.find(x => (x.name || '').toLowerCase() === ref.toLowerCase()) || list[0];
+  const m = list.find(x => (x.name || '').toLowerCase() === ref.toLowerCase()) || (ARTIST ? null : list[0]);
   if (!m) { out('No Mind found. Check MINDS_BUILDER_API_KEY and MIND_ID in .env (try: node mind.mjs doctor).'); process.exit(1); }
   return (mindIdCache = m.mindId || m.id);
 }
@@ -66,7 +67,8 @@ function replyText(j){
 const clean = t => String(t || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 // ---------- commands ----------
-const [cmd = 'help', ...rest] = process.argv.slice(2);
+const ARTIST = process.argv.includes('--artist');                    // --artist: work on the drawing Mind (DRAW_MIND_ID) instead of PuppetMind
+const [cmd = 'help', ...rest] = process.argv.slice(2).filter(a => a !== '--artist');
 const C = {
   doctor(){ const r = minds(['doctor', '--pretty']); out(r.text || r.stderr); },
   status(){

@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('arcade', {
   event: e => ipcRenderer.send('arcade-event', e),
   close: () => ipcRenderer.send('arcade-close'),
   weekly: () => ipcRenderer.invoke('arcade-weekly'),
+  tts: (text, mood) => ipcRenderer.invoke('tts', { text, mood }),   // the buddy's voice for short trash talk
   onGame: fn => ipcRenderer.on('arcade-game', (e, name) => fn(name)),
 });

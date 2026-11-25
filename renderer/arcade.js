@@ -132,7 +132,22 @@ function drawFx(){
   if (flashA > 0) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = flashA * .35; g.fillStyle = '#bfe6ff'; g.fillRect(0, 0, W, H); g.restore(); }
 }
 let taunt = null;
-function say(text, secs = 2.8, x, y){ if (text) taunt = { text, until: now() + secs, x, y, t0: now() }; }
+function say(text, secs = 2.8, x, y){ if (text) { taunt = { text, until: now() + secs, x, y, t0: now() }; if (phase === 'play') talkLive(text); } }
+// ---------- live commentary: the buddy talks during the match (spoken, spaced out so it never piles up) ----------
+const CHAT = { lastVoice: 0, lastLine: 0, lead: 0, final: false, gap: 0 };
+function talkLive(text, force = false){ const t = now(); CHAT.lastLine = t;
+  if (!force && t - CHAT.lastVoice < 4) return; if (voiceEl && !voiceEl.paused && !voiceEl.ended) return;
+  CHAT.lastVoice = t; voice(text, 'excited'); }
+function chat(lines){ const line = typeof lines === 'string' ? lines : (mindLines.hype.length && Math.random() < .4 ? pick(mindLines.hype) : pick(lines)); say(line, 2.6, W / 2, 150); }
+const num = v => typeof v === 'number' ? v : (String(v).match(/♥/g) || []).length;
+function commentate(you, bud, frac){
+  if (phase !== 'play' || now() - startedAt < 4.5) return;
+  const y = num(you), b = num(bud), lead = Math.sign(b - y), gap = Math.abs(b - y), t = now(), quiet = t - CHAT.lastLine;
+  if (frac !== undefined && frac < .17 && !CHAT.final) { CHAT.final = true; chat(lead > 0 ? ['Final seconds and I\'m ahead! Hold on, hold on!', 'Clock\'s almost out! Victory smells like bubbles!'] : lead < 0 ? ['Final seconds! I can still catch you!', 'No no no, I need more time!'] : ['Dead even, final seconds! Anything can happen!', 'Tied at the buzzer! My antennae are shaking!']); }
+  else if (lead !== CHAT.lead && lead !== 0 && quiet > 2.5) chat(lead > 0 ? ['I\'m in the lead! Hehe!', 'Overtaken! Watch my moves!', 'And the buddy takes the lead!'] : ['Hey, you passed me!', 'You\'re ahead now? Not for long!', 'Okay, you\'re actually good at this.']);
+  else if (quiet > 9) chat(gap <= 1 ? ['Neck and neck! So close!', 'This is SO tight!', 'Too close to call!'] : lead > 0 ? (gap > 8 ? ['Am I going easy enough on you?', 'Want me to close my eyes? Hehe'] : ['Keep up, keep up!', 'I can feel a win coming!']) : (gap > 8 ? ['Wow, you\'re on fire today!', 'Are you a secret pro gamer?'] : ['I\'m coming for you!', 'Just warming up, I promise!']));
+  if (lead !== 0) CHAT.lead = lead;
+}
 function drawTaunt(ax, ay){
   if (!taunt || now() > taunt.until) return;
   const x = taunt.x ?? ax, y = taunt.y ?? ay, a = Math.min(1, (now() - taunt.t0) * 6, (taunt.until - now()) * 3);
@@ -150,6 +165,7 @@ function drawTaunt(ax, ay){
 function pill(x, y, w, h, col){ g.save(); g.fillStyle = 'rgba(14,26,90,.45)'; g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fill(); g.restore(); neon(() => g.roundRect(x, y, w, h, h / 2), col, 1, .7); }
 function hudText(txt, x, y, col, size = 16, align = 'left'){ g.save(); g.font = `600 ${size}px "Segoe UI Variable Display","Segoe UI",system-ui`; g.textAlign = align; g.fillStyle = '#fff'; g.shadowColor = col; g.shadowBlur = 14; g.fillText(txt, x, y); g.restore(); }
 function scoreHud(you, bud, mid, frac){
+  commentate(you, bud, frac);
   pill(36, 34, 150, 34, '#ff7ad9'); hudText('YOU', 52, 56, '#ff7ad9', 11); hudText(String(you), 172, 58, '#ff7ad9', 20, 'right');
   pill(W - 186, 34, 150, 34, '#5fd4ff'); hudText(NAME.toUpperCase().slice(0, 12), W - 170, 56, '#5fd4ff', 11); hudText(String(bud), W - 50, 58, '#5fd4ff', 20, 'right');
   if (frac !== undefined) { neon(() => g.arc(W / 2, 52, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac), frac > .2 ? '#bda6ff' : '#ff6b8b', 2); }
@@ -159,19 +175,26 @@ function scoreHud(you, bud, mid, frac){
 // ---------- your Mind: trash talk, play style, reaction ----------
 const LABEL = { bubbles: 'Bubble Pop Battle', space: 'Space Duel', brawl: 'Desk Brawl' };
 const LOCAL_TAUNTS = ['Prepare to lose, friend!', 'I\'ve been practising all day!', 'Don\'t cry when I win!', 'Let\'s gooo! Best buddy wins!', 'I\'ll go easy on you. Just kidding!'];
-let mindLines = { brag: [], oops: [] };
+let mindLines = { brag: [], oops: [], hype: [] };
 const OOPS_RE = /ouch|oof|ow!|hey|lucky|rematch|hurt|okay|nice one|my |good|brrr|can't move/i;
 function tl(local){ const pool = OOPS_RE.test(local.join(' ')) ? mindLines.oops : mindLines.brag; return pool.length && Math.random() < .55 ? pick(pool) : pick(local); }
 function withTimeout(p, ms){ return Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]); }
 const AD = window.ArcadeDesign;
+// short trash talk is spoken out loud (ElevenLabs); long lines and in-game brags stay on screen
+let voiceEl = null;
+async function voice(text, mood = 'excited'){
+  const t = String(text || '').replace(/^["“']|["”']$/g, '').trim(); if (!t || t.length > 140 || !A.tts) return;
+  try { const bytes = await A.tts(t, mood); if (!bytes || !bytes.byteLength) return;
+    voiceEl?.pause(); voiceEl = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))); voiceEl.volume = .95; await voiceEl.play(); } catch (_) {}
+}
 async function mindPre(gameName, summary){
   const r = await withTimeout(A.ask(`[game helper, not a chat] We're about to play "${LABEL[gameName]}". The computer plays your side; you are the trash-talking star AND the level designer.\n` +
     `Player diary:\n${summary}\n${AD.rules()}\n` +
     `Reply ONLY in this exact format on one line, nothing else: LINE: one playful trash-talk line, max 12 words | STYLE: aggressive or defensive or tricky | ` +
-    `BRAG: 4 short brags for when you score, separated by ; | OOPS: 4 short funny excuses for when the user hits you, separated by ; | ${AD.promptPart(gameName)}. Keep every line kind and playful.`).catch(() => null), 15000);
+    `BRAG: 4 short brags for when you score, separated by ; | OOPS: 4 short funny excuses for when the user hits you, separated by ; | HYPE: 4 short lively commentary lines to say mid-game (about the match, her, or the music), separated by ; | ${AD.promptPart(gameName)}. Keep every line kind and playful.`).catch(() => null), 15000);
   const t = r?.text || '', m = t.match(/LINE:\s*(.+?)\s*\|\s*STYLE:\s*(aggressive|defensive|tricky)/i);
   const list = key => ((t.match(new RegExp(key + ':\\s*([^|]+)', 'i')) || [])[1] || '').split(';').map(x => x.trim().replace(/^["']|["']$/g, '')).filter(x => x && x.length < 60).slice(0, 6);
-  mindLines = { brag: list('BRAG'), oops: list('OOPS') };
+  mindLines = { brag: list('BRAG'), oops: list('OOPS'), hype: list('HYPE') };
   const design = AD.parseMind(gameName, t);
   return m ? { line: m[1].replace(/^["']|["']$/g, ''), style: m[2].toLowerCase(), design } : { line: null, style: pick(['aggressive', 'defensive', 'tricky']), design };
 }
@@ -599,8 +622,9 @@ async function startGame(name){
   document.getElementById('go').onclick = go; addEventListener('keydown', kd);
   pre.then(p => { style = p.style; const dz = document.getElementById('design');
     if (!ready) { if (p.design) design = applyWeekly(p.design); if (dz) dz.innerHTML = designHTML(design, false, p.design ? '' : 'your Mind was busy'); }
-    const el = document.getElementById('taunt'); if (el && !ready) { el.textContent = `“${p.line || pick(LOCAL_TAUNTS)}”`; document.getElementById('style').textContent = `${p.style} mode`; } if (ready && p.line) say(p.line, 3, W / 2, 150); });
+    const el = document.getElementById('taunt'); if (el && !ready) { el.textContent = `“${p.line || pick(LOCAL_TAUNTS)}”`; if (p.line) voice(p.line, 'excited'); document.getElementById('style').textContent = `${p.style} mode`; } if (ready && p.line) say(p.line, 3, W / 2, 150); });
   async function begin(){
+    Object.assign(CHAT, { lastVoice: 0, lastLine: now(), lead: 0, final: false });
     menuEl.classList.add('hidden'); game = GAMES[name](lv, style, design); phase = 'count'; countdown = 3.999; sfx('count'); startedAt = now();
     if (design.twist !== 'none') setTimeout(() => floatText(W / 2, H / 2 + 70, design.name.toUpperCase(), '#e6b8ff'), 3600);
     const p = await withTimeout(pre, 300); say(p?.line || pick(LOCAL_TAUNTS), 3, W / 2, 150);
@@ -620,6 +644,7 @@ async function finish(res){
   document.getElementById('again').onclick = () => startGame(gameName); document.getElementById('other').onclick = showMenu; document.getElementById('bye').onclick = () => A.close();
   const line = await mindPost(gameName, result); const el = document.getElementById('react');
   if (el) el.textContent = `“${line ? line.replace(/^["']|["']$/g, '') : won ? 'No fair! Rematch, right now!' : tie ? 'Evenly matched, huh?' : 'Hehe, better luck next time!'}”`;
+  if (line) voice(line, won ? 'worried' : 'excited');
 }
 menuEl.addEventListener('click', e => { const b = e.target.closest('button[data-g]'); if (b) startGame(b.dataset.g); });
 A.onGame?.(name => GAMES[name] ? startGame(name) : showMenu());

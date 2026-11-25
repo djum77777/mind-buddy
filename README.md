@@ -167,7 +167,7 @@ On build.hellominds.ai you can add to your Mind's instructions:
 
 `main.js` app, hotkeys, sleep/wake, meeting alerts · `lib/brain.js` talk loop and tags · `lib/minds.js` your Mind (official library) ·
 `lib/google.js` Calendar + Drive · `lib/winwatch.js` Windows window/copy/paste helper · `lib/store.js` timeline and reminders ·
-`renderer/` the character · `test/unit.test.mjs` checks (`npm test`).
+`renderer/` the character (`costumes/` body + full costumes, `layers/` merch, `costume-lab.js` picture converter, `studio.js` costume studio, `arcade.js` games) · `tools/` costume and layer tools · `test/` checks (`npm test`).
 
 ## Minds CLI helper (`node mind.mjs …`)
 Uses the official Minds CLI (`@animocabrands/minds-cli`, installed by `npm install`) with your `.env` key and Mind:
@@ -186,6 +186,27 @@ Uses the official Minds CLI (`@animocabrands/minds-cli`, installed by `npm insta
 
 ## Living dreams
 While it sleeps, the buddy projects 3D hologram dreams about you and your pup. Besides the built-in ones, your Mind designs new dreams from what you've been into lately (music you play, the kinds of apps you use, your favourite arcade game, what you told it): a recipe of place, props, what you and the dog do, sky, weather, colours and a glowing sign, which the hologram builds from a library of ~40 light props. The newest plays first; it mentions the dream when you come back. Right-click → 💭 Dreams → ✨ Dream something new now. Only categories (not window titles) and the songs/stations you played are kept, in habits.json on your PC.
+
+## Wardrobe: one body, merch as layers 👒
+Every look uses the **same buddy body** (`renderer/costumes/base.png`), so the character never changes when it changes clothes. Merch is a **layer** drawn on top (`renderer/layers/`, listed in `layers.json`):
+- **slots**: `head` (hats, crowns, headbands: drawn over the headband), `neck` (bow ties, scarves) and `eyes` (glasses: the live eyes hide behind the lenses, the mouth still talks), `halo`.
+- **drawing order**: body → glasses/bow tie → headset + mic → hats → ear cups + mic → live face. Pieces combine (a hat + glasses + a bow tie).
+- **headset colour**: one colour layer on the body (`base-hs.png`), so pink, mint, gold… work with every look.
+- **full costumes** that cover the whole head (Teddy and Dino hoodies, Little Angel, Space Explorer) stay full pictures in `renderer/costumes/`.
+- Old items that have a layer (`remakeOf` in `layers.json`) are drawn with their layer; items not redrawn yet keep the old drawn hat.
+
+Tools (Python + OpenCV): `tools/make-costume.py <picture> <id> "<Name>"` lines a picture up with the buddy, `tools/headset-mask.py <id> [--join]` finds its headset, `tools/make-layer.py <costume-id> <layer-id> "<Name>" <slot> [--remake-of <item>] [--hide-eyes]` cuts the merch out as a layer. Source art is in `tools/merch-src/`.
+
+## Costume studio + painter.buddy 🎨
+Right-click → 🎨 Costume studio. Once a week, when only a few costumes are left to win, **PuppetMind** designs a new one from your habits and a **separate drawing Mind** (`DRAW_MIND_ID`, e.g. painter.buddy) paints it. Nothing goes in the wardrobe or the blind boxes until you approve it.
+- Each drawing job goes to the drawing Mind in its own conversation (`buddy-costume-artist`), with the reference picture `renderer/costumes/reference.png` attached. It replies with the picture (attachment or direct link) or `CANNOT_DRAW: <reason>`. The buddy waits up to 15 minutes; a late picture is picked up by **Try again** without redrawing.
+- The picture is cut automatically: hats, crowns, headbands, bow ties and scarves become **layers** on the shared body; hoodies, suits and onesies stay full costumes. The studio shows how your buddy will wear it.
+- 👒 **Remake my wardrobe** redraws the older items (flower, crown, wizard hat) one at a time for you to approve.
+- 🤫 **Surprise mode** hides new designs (not remakes) until you win them.
+- Give the drawing Mind the reference picture once (its knowledge/files on hellominds.ai) so its drawings match the buddy.
+
+## Arcade 🕹️
+Say "let's play Bubble", "ayo main space duel" or "let's fight" and the buddy opens that game itself (PuppetMind is told it's already open). "Let's play a game" opens the one your Mind picks. During the match the buddy talks out loud: it reacts when it takes the lead or you pass it, when it's neck and neck and in the final seconds, with lines from your Mind mixed in.
 
 ## Weekly evolution
 Once a week (first one a day after you install), your Mind looks back at your week and grows the buddy: it designs a **new outfit** (cap, beret, headband, halo, bow, flowers, scarf, visor… in its own colours and badge), a **weekly arcade quest** to win it, a **new dream**, and **one idea for a new feature**. Approve ideas with 👍 and they're saved to `IDEAS.md` in this folder: bring it to your next build session. Right-click → 🌱 Evolution → ✨ Evolve now to try it (1 Mind message).

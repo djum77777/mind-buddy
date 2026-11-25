@@ -1,0 +1,348 @@
+{
+ "teddy": {
+  "id": "teddy",
+  "name": "Teddy Hoodie",
+  "file": "costumes/teddy.png",
+  "L": {
+   "c": [
+    241.4,
+    390.1
+   ],
+   "rx": 54.1,
+   "ry": 71.1
+  },
+  "R": {
+   "c": [
+    407.4,
+    387
+   ],
+   "rx": 67.1,
+   "ry": 76.3
+  },
+  "mouth": [
+   316.4,
+   498
+  ],
+  "mic": [
+   314.6,
+   588.1
+  ],
+  "tone": "#0c81f1",
+  "tips": [
+   [
+    700.6,
+    162.8
+   ]
+  ],
+  "hsMask": "costumes/teddy-hs.png"
+ },
+ "dino": {
+  "id": "dino",
+  "name": "Dino Hoodie",
+  "file": "costumes/dino.png",
+  "L": {
+   "c": [
+    245.9,
+    391.4
+   ],
+   "rx": 53.5,
+   "ry": 70.3
+  },
+  "R": {
+   "c": [
+    406.2,
+    386.4
+   ],
+   "rx": 66.8,
+   "ry": 75.2
+  },
+  "mouth": [
+   322,
+   490.2
+  ],
+  "mic": [
+   313.2,
+   587.1
+  ],
+  "tone": "#2480ed",
+  "tips": [
+   [
+    743.7,
+    176
+   ],
+   [
+    802.4,
+    257.2
+   ]
+  ],
+  "hsMask": "costumes/dino-hs.png"
+ },
+ "angel": {
+  "id": "angel",
+  "name": "Little Angel",
+  "file": "costumes/angel.png",
+  "L": {
+   "c": [
+    251.5,
+    390.4
+   ],
+   "rx": 56.2,
+   "ry": 71
+  },
+  "R": {
+   "c": [
+    404.7,
+    388.2
+   ],
+   "rx": 65.7,
+   "ry": 74.1
+  },
+  "mouth": [
+   318.5,
+   492.1
+  ],
+  "mic": [
+   286.5,
+   594.5
+  ],
+  "tone": "#2782ec",
+  "tips": [
+   [
+    654.2,
+    164.7
+   ]
+  ],
+  "hsMask": "costumes/angel-hs.png"
+ },
+ "astronaut": {
+  "id": "astronaut",
+  "name": "Space Explorer",
+  "file": "costumes/astronaut.png",
+  "L": {
+   "c": [
+    263.2,
+    391.5
+   ],
+   "rx": 49.8,
+   "ry": 64.6
+  },
+  "R": {
+   "c": [
+    401.5,
+    388.8
+   ],
+   "rx": 58.1,
+   "ry": 66.4
+  },
+  "mouth": [
+   326.3,
+   479.1
+  ],
+  "mic": [
+   325.6,
+   546.9
+  ],
+  "tone": "#257dea",
+  "tips": [
+   [
+    595.1,
+    117.6
+   ],
+   [
+    666,
+    176.6
+   ],
+   [
+    698.3,
+    254.9
+   ]
+  ],
+  "noHeadsetTint": true
+ },
+ "party": {
+  "id": "party",
+  "name": "Party Time",
+  "file": "costumes/party.png",
+  "L": {
+   "c": [
+    258.5,
+    391.2
+   ],
+   "rx": 55.6,
+   "ry": 70.3
+  },
+  "R": {
+   "c": [
+    402.8,
+    388.4
+   ],
+   "rx": 64.7,
+   "ry": 75.2
+  },
+  "mouth": [
+   330,
+   488.8
+  ],
+  "mic": [
+   314.5,
+   626.7
+  ],
+  "tone": "#2076ed",
+  "tips": [
+   [
+    698.8,
+    81.3
+   ],
+   [
+    669.6,
+    168.6
+   ],
+   [
+    725,
+    241.2
+   ]
+  ],
+  "hsMask": "costumes/party-hs.png"
+ },
+ "base": {
+  "id": "base",
+  "name": "Buddy",
+  "file": "costumes/base.png",
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "hsMask": "costumes/base-hs.png",
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true
+ },
+ "remake-flower": {
+  "id": "remake-flower",
+  "name": "Flower",
+  "file": "costumes/remake-flower.png",
+  "L": {
+   "c": [
+    241.4,
+    390.6
+   ],
+   "rx": 57.6,
+   "ry": 55.6
+  },
+  "R": {
+   "c": [
+    407.4,
+    386.5
+   ],
+   "rx": 58.5,
+   "ry": 51
+  },
+  "mouth": [
+   327,
+   514.3
+  ],
+  "mic": [
+   324.4,
+   587.8
+  ],
+  "tone": "#455fbb",
+  "tips": [
+   [
+    572.4,
+    136.6
+   ],
+   [
+    604.5,
+    249.5
+   ]
+  ],
+  "series": "Wardrobe remake",
+  "why": "your Flower, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "flower"
+ },
+ "remake-crown": {
+  "id": "remake-crown",
+  "name": "Crown",
+  "file": "costumes/remake-crown.png",
+  "L": {
+   "c": [
+    241.4,
+    393.2
+   ],
+   "rx": 53.2,
+   "ry": 71.9
+  },
+  "R": {
+   "c": [
+    407.4,
+    383.8
+   ],
+   "rx": 67,
+   "ry": 73.9
+  },
+  "mouth": [
+   314.7,
+   504
+  ],
+  "mic": [
+   308.3,
+   628
+  ],
+  "tone": "#3382db",
+  "tips": [
+   [
+    676.8,
+    160.4
+   ],
+   [
+    760.7,
+    256.2
+   ],
+   [
+    775.9,
+    376.1
+   ]
+  ],
+  "hsMask": "costumes/remake-crown-hs.png",
+  "series": "Wardrobe remake",
+  "why": "your Crown, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "crown"
+ }
+}

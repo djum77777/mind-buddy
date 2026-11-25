@@ -36,8 +36,37 @@ ok(3, 'the weekly message includes her week, past evolutions and her answers to 
   const bb = parseBlindbox('SERIES: Night Market | OUTFIT: Lantern Cap | KIND: baseball cap | COLOR: cherry | BADGE: 🏮 | LINE: Mandopop week, lantern cap! | WHY: Mandarin songs', 'super');
   assert.equal(bb.outfit.kind, 'cap'); assert.equal(bb.outfit.series, 'Night Market'); assert.equal(bb.outfit.rarity, 'super'); assert.match(bb.outfit.id, /^evo:lantern-cap-/);
   assert.equal(parseBlindbox('a surprise!', 'rare'), null);
-  const lb = localBlindbox('rare', 'Music this week: titles in Chinese ×4'); assert.equal(lb.outfit.badge, '🏮'); assert.equal(lb.outfit.rarity, 'rare');
+  for (let i = 0; i < 40; i++){ const lb = localBlindbox('rare', 'Music this week: titles in Chinese ×4'); assert.equal(lb.item.rarity, 'rare'); assert.ok(['outfit', 'headset', 'expression'].includes(lb.type)); if (lb.type === 'outfit') assert.equal(lb.outfit.badge, '🏮'); if (lb.type === 'skin') assert.ok(lb.item.material); if (lb.type === 'headset') assert.ok(lb.item.style); }
+  const COS = [{ id: 'teddy', name: 'Teddy Hoodie' }, { id: 'dino', name: 'Dino Hoodie' }];
+  const cs = parseBlindbox('TYPE: costume | SERIES: Cozy Crew | NAME: Snuggle Bear | COSTUME: teddy | LINE: Hug time! | WHY: you pet the buddy every day', 'super', { costumes: COS });
+  assert.equal(cs.type, 'costume'); assert.equal(cs.item.costume, 'teddy'); assert.equal(cs.item.id, 'costume:teddy');
+  const cs2 = parseBlindbox('TYPE: costume | NAME: Mystery | COSTUME: pirate', 'rare', { costumes: COS }); assert.equal(cs2.type, 'outfit');   // unknown costume never slips through
+  const sk = parseBlindbox('TYPE: skin | NAME: Old Idea | MATERIAL: aurora', 'rare'); assert.equal(sk.type, 'outfit');                        // skins are paused
+  assert.match(blindboxPrompt({ lately: 'x', rarity: 'rare', costumes: COS }), /COSTUME: \(costume only\) one of teddy, dino/); assert.doesNotMatch(blindboxPrompt({ lately: 'x', rarity: 'rare' }), /MATERIAL|COSTUME:/);
+  const FACES = [{ id: 'duckbill', name: 'Duck Bill' }];
+  const fp = parseBlindbox('TYPE: face | SERIES: Silly Faces | NAME: Quackers | FACE: duckbill | LINE: Quack! | WHY: you laugh a lot', 'rare', { faces: FACES });
+  assert.equal(fp.type, 'face'); assert.equal(fp.item.acc, 'duckbill');
+  assert.equal(parseBlindbox('TYPE: face | NAME: X | FACE: moustache', 'rare', { faces: FACES }).type, 'outfit');
+  assert.match(blindboxPrompt({ lately: 'x', rarity: 'rare', faces: FACES }), /FACE: \(face only\) one of duckbill/);
+  let gotCostume = false; for (let i = 0; i < 30; i++){ const b = localBlindbox('secret', 'Her style: playful', [], COS); if (b.type === 'costume') { gotCostume = true; assert.ok(['teddy', 'dino'].includes(b.item.costume)); } } assert.ok(gotCostume);
+  const ex = parseBlindbox('TYPE: expression | SERIES: Giggle Gang | NAME: Up To Something | EXPRESSION: mischief | LINE: hehe | WHY: you joke a lot', 'super');
+  assert.equal(ex.type, 'expression'); assert.equal(ex.item.expr, 'mischief');
+  const hs = parseBlindbox('TYPE: headset | SERIES: Lo-fi Nights | NAME: Night Radio | STYLE: rgb | LINE: spin it! | WHY: you play radio all day', 'rare');
+  assert.equal(hs.type, 'headset'); assert.equal(hs.item.style, 'rgb');
+  const bad = parseBlindbox('TYPE: expression | NAME: Weird | EXPRESSION: dancing', 'common'); assert.equal(bad.type, 'outfit');
+  assert.match(blindboxPrompt({ lately: 'Her style: playful', rarity: 'rare', exprs: ['smug'] }), /expression/); assert.doesNotMatch(blindboxPrompt({ lately: 'x', rarity: 'rare', exprs: ['smug'] }), /smug \(/);
   assert.equal(rollRarity(.01), 'secret'); assert.equal(rollRarity(.1), 'super'); assert.equal(rollRarity(.3), 'rare'); assert.equal(rollRarity(.9), 'common');
   assert.match(blindboxPrompt({ lately: 'x', rarity: 'secret', owned: ['Lantern Cap'] }), /rarest/);
-  ok(4, 'blind boxes: Mind design parsed with series and rarity; a built-in surprise when the Mind is busy'); }
-console.log('\nAll 4 evolution checks passed.');
+  ok(4, 'blind boxes: outfits, headsets, expressions and costumes parsed from the Mind; skins paused; a built-in surprise when the Mind is busy'); }
+{ const { parseCostumeBrief, costumeImagePrompt, costumeBriefPrompt } = await import('../lib/evolution.js'); // costume studio: the Mind's brief, kept original, turned into one strict instruction for the image service
+  const b = parseCostumeBrief('NAME: Passport Hoodie | SERIES: Wanderlust | WHY: she plans trips every week | OUTFIT: a cosy sand-coloured hoodie covered in little passport stamps, with a tiny suitcase charm');
+  assert.ok(b && b.name === 'Passport Hoodie' && /stamps/.test(b.outfit) && /^passport-hoodie-/.test(b.id));
+  assert.equal(parseCostumeBrief('NAME: Mouse Ears | OUTFIT: a red bow with Minnie mouse ears and polka dots'), null);       // famous characters are refused
+  assert.equal(parseCostumeBrief('NAME: Pika Cap | OUTFIT: a cap with a Poke Ball logo on the front'), null);
+  assert.equal(parseCostumeBrief('nothing useful here'), null);
+  const ip = costumeImagePrompt(b.outfit); assert.match(ip, /same silver over-ear headset/); assert.match(ip, /Transparent background/); assert.match(ip, /passport stamps/);
+  assert.match(costumeImagePrompt(b.outfit, { transparent: false }), /pure white background/);
+  const cp = costumeBriefPrompt({ lately: 'Her style: playful', have: ['Teddy Hoodie'], history: [{ name: 'Rain Coat', decision: 'declined' }] });
+  assert.match(cp, /ORIGINAL/); assert.match(cp, /Teddy Hoodie/); assert.match(cp, /Rain Coat → declined/);
+  ok(5, 'costume studio: briefs parsed, famous characters and logos refused, the image instruction keeps the buddy\'s pose'); }
+console.log('\nAll 5 evolution checks passed.');

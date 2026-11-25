@@ -20,7 +20,7 @@ const COLORS = { classic: ['#3a3f4f', '#202431', '#2a2e3b'], pink: ['#ef6aa7', '
 const xpFor = L => 40 * L * L;                                     // XP needed to reach level L+1
 
 const P = Object.assign({ snack: 80, fun: 80, love: 80, energy: 80, xp: 0, level: 1, streak: 0, lastDay: '', wearing: null, color: 'classic',
-  focusDone: 0, focus: null, last: Date.now(), born: Date.now(), wins: 0, flags: {}, evo: [], boxes: [] }, {});
+  focusDone: 0, focus: null, last: Date.now(), born: Date.now(), wins: 0, flags: {}, evo: [], boxes: [], skins: [], skin: null, exprs: [], headsets: [], headset: null, costumes: [], costume: null, faces: [], face: null }, {});
 let loaded = false, saveT = null, lastTouch = now(), lastNag = 0, muteUntil = 0, inCall = false, callSeen = 0;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { P.last = Date.now(); B.storeSet?.('pet', P); sendNote(); }, 400); };
 const clamp = v => Math.max(5, Math.min(100, v));
@@ -122,14 +122,14 @@ function hoverMove(e, over){
     hv.petMs += dt;
     if (hv.petMs > 1100 && !hv.petting) startPetting();
     if (hv.petting) { S.eyeUntil = t + 900; if (Math.random() < .05) floaty('💙', HX + (Math.random() - .5) * 60, HY - 50);
-      if (t - hv.lastPetXp > 1500) { hv.lastPetXp = t; bump({ love: 3 }, 1); } }
+      if (t - hv.lastPetXp > 1500) { hv.lastPetXp = t; bump({ love: 3 }, 1); B.touch?.('pet'); if (Math.random() < .25 && typeof setMood === 'function') setMood('shy', 2500); } }
   }
   lastTouch = t;
 }
 function startPetting(){ hv.petting = true; S.eyeStyle = 'heart'; S.eyeUntil = now() + 900; S.mood = 'happy'; act('love', 1500); sfx('purr');
   if (!bubble.classList.contains('show')) show(['Mmmm… right there… 😌', 'Aww, head pats! Best day ever!', 'Purrrr… wait, I\'m not a cat. Purrrr anyway.'][Math.floor(Math.random() * 3)], { ms: 2500 }); }
 function stopPetting(){ hv.petting = false; }
-function tickle(){ S.eyeStyle = 'happy'; S.eyeUntil = now() + 1600; act('giggle', 1600); sfx('giggle'); burst(['😆', '✨'], 6);
+function tickle(){ B.touch?.('tickle'); S.eyeStyle = 'happy'; S.eyeUntil = now() + 1600; act('giggle', 1600); sfx('giggle'); burst(['😆', '✨'], 6);
   show(['Hahaha stop! …don\'t stop!', 'Eeek! That tickles! 🤭', 'Hehehe no fair!'][Math.floor(Math.random() * 3)], { ms: 2600 }); bump({ fun: 6 }, 2); }
 
 // ---------- drag, flick, bounce, high five, peekaboo ----------
@@ -141,10 +141,10 @@ B.on.landed?.(({ bumps }) => { if (!flying) return; flying = false; act('jump');
   show(bumps > 2 ? ['Wheee! AGAIN! AGAIN!', 'That was AMAZING! Do it again!', 'I\'m a bouncy ball! Boing boing!'][Math.floor(Math.random() * 3)] : 'Whee! Hehe.', { ms: 2800 });
   bump({ fun: 8 }, 3); if (bumps > 3) { S.dizzy = now() + 1800; } });
 function overHand(x, y){ const h = window.HANDPOS || { x: HX + R + 16, y: HY - 8 }; return S.hand > .3 && (x - h.x) ** 2 + (y - h.y) ** 2 < 26 ** 2; }
-function highFive(){ sfx('clap'); burst(['🙌', '💥', '✨'], 10); S.handT = 0; act('cheer'); show(['Boom! 🙌', 'Up top! Yesss!', 'High five! We\'re unstoppable!'][Math.floor(Math.random() * 3)], { ms: 2400 }); bump({ love: 5, fun: 4 }, 3); }
+function highFive(){ B.touch?.('high five'); sfx('clap'); burst(['🙌', '💥', '✨'], 10); S.handT = 0; act('cheer'); show(['Boom! 🙌', 'Up top! Yesss!', 'High five! We\'re unstoppable!'][Math.floor(Math.random() * 3)], { ms: 2400 }); bump({ love: 5, fun: 4 }, 3); }
 function offerHighFive(){ act('wave', 3800); S.gesture = 'five'; S.handT = 1; show('Up top! ✋ Click my hand!', { ms: 3800 }); }
 B.on.peekaboo?.(() => { act('jump'); sfx('pop'); S.eyeStyle = 'stars'; S.eyeUntil = now() + 1500; show(['Boo! 👻 Did you miss me?', 'Peekaboo! I see you!', 'I\'m baaack!'][Math.floor(Math.random() * 3)], { ms: 3000 }); });
-function poked(){ sfx('boop'); lastTouch = now(); bump({ love: 1, fun: 1 }); }
+function poked(){ B.touch?.('poke'); sfx('boop'); lastTouch = now(); bump({ love: 1, fun: 1 }); }
 
 // ---------- strolls along the taskbar ----------
 B.on.walking?.(({ dir }) => { S.walking = dir; stepSounds(true); });
@@ -164,6 +164,7 @@ setInterval(() => {
 // ---------- feeding ----------
 let food = null;
 function feed(id){
+  B.touch?.('feed');
   const f = FOODS[id] || FOODS.cookie;
   if (P.snack > 94 && id !== 'coffee') { act('shrug'); S.eyeStyle = 'happy'; S.eyeUntil = now() + 1200; show('I\'m stuffed! 😵 Maybe later?', { ms: 2600 }); return; }
   if (id === 'coffee' && P.energy > 95) { show('Any more coffee and I\'ll vibrate off the screen! ☕⚡', { ms: 2600 }); return; }
@@ -365,6 +366,14 @@ function radioAsk(text){
 async function local(text){
   const t = text.toLowerCase().replace(/^(?:hey|hi|hai|ok|okay)[\s,]+/, '').replace(/^(?:buddy|puppetmind)[\s,]+/, '').replace(/[.!?,]+/g, ' ').replace(/\s+/g, ' ').trim();
   lastTouch = now();
+  // favourites: "my favourite channel is 988 FM", "save this as my favourite", "play my favourite channel"
+  { const tl = text.toLowerCase().replace(/[.!?]+$/, '').trim(), FV = '(?:fav(?:ou?rite)?|favorit|kesukaan|kegemaran)';
+    let fm = tl.match(new RegExp(`\\bmy ${FV} (?:radio )?(?:channel|station|radio|saluran|stasiun) is (.+)$`)) || tl.match(new RegExp(`\\b${FV} (?:aku|saya|ku) (?:adalah )?(.+ (?:fm|radio))$`));
+    if (fm) { B.music?.({ op: 'fav-set', arg: fm[1].replace(/^(the|radio)\s+/, '') }); return true; }
+    if (new RegExp(`\\b(save|set|make|simpan|jadikan)\\b.*\\b(this|it|ini)\\b.*${FV}|\\bthis is my ${FV}`).test(tl)) { B.music?.({ op: 'fav-set', arg: '' }); return true; }
+    if (new RegExp(`\\b${FV}\\b`).test(tl) && /\b(play|putar|setel|pasang|turn on|nyalakan|listen|dengar)\b/.test(tl) && !/youtube/.test(tl)) {
+      const isRadio = /\b(channel|station|radio|fm|saluran|stasiun)\b/.test(tl); forceHide(); act('dance', 2000); sfx('pop'); burst(['⭐', '🎵'], 8);
+      show(`⭐ Putting on your favourite ${isRadio ? 'channel' : 'song'}…`, { ms: 2600 }); B.music?.({ op: isRadio ? 'radio' : 'yt', arg: 'my favourite ' + (isRadio ? 'channel' : 'song') }); return true; } }
   if (game?.id === 'guess') { const m = t.match(new RegExp(`^(?:is it |maybe |i guess |i think |my guess is |coba |mungkin |angka )?(\\d{1,2}|${Object.keys(NUMW).join('|')})$`)); if (m) { guessPlay(Number(m[1]) || NUMW[m[1]]); return true; } }
   if (game?.id === 'rps') { const m = t.match(/\b(rock|paper|scissors?|batu|kertas|gunting)\b/); if (m) { rpsPlay({ batu: 'rock', kertas: 'paper', gunting: 'scissors', scissor: 'scissors' }[m[1]] || m[1]); return true; } }
   if (game?.id === 'quiz') { const m = t.match(/^(?:answer |jawab )?([abc])$/); if (m) { quizAnswer(m[1].toUpperCase()); return true; } }
@@ -469,6 +478,11 @@ B.on.cmd?.(({ type, arg }) => {
   if (type === 'feed') feed(arg); if (type === 'play') play(arg); if (type === 'focus') startFocus(arg); if (type === 'stats') stats();
   if (type === 'wear') { P.wearing = arg; save(); sfx('pop'); burst(['✨'], 6); show(arg ? 'Ooh, how do I look? 😎' : 'Back to basics!', { ms: 2200 }); }
   if (type === 'openbox') openBox();
+  if (type === 'face') { P.face = arg || null; save(); sfx('pop'); burst(['🦆', '✨'], 10); show(arg ? 'Quack! 🦆 New look, same me!' : 'My own smile is back!', { ms: 2400 }); }
+  if (type === 'costume') { P.costume = arg || null; save(); sfx('pop'); burst(['🧸', '✨', '💖'], 12); act('jump'); show(arg ? 'Costume on! How cute am I? 🥰' : 'Back to plain old me!', { ms: 2400 }); }
+  if (type === 'headset') { P.headset = arg || null; save(); sfx('pop'); burst(['🎧', '✨'], 8); show(arg ? 'New headset! Sounds better already 🎧' : 'Back to my trusty headset!', { ms: 2400 }); }
+  if (type === 'skin') { P.skin = arg || null; save(); sfx('pop'); burst(['🎨', '✨'], 8); show(arg ? 'New look! How do I look? 😍' : 'Back to classic blue!', { ms: 2400 }); }
+  if (type === 'expr' && arg) setMood?.(arg, 4500);
   if (type === 'color') { P.color = arg; applyColor(); save(); sfx('pop'); burst(['✨'], 6); show('Fresh new headset! 🎧', { ms: 2200 }); }
 });
 bubble.addEventListener('click', e => {
@@ -491,6 +505,11 @@ function menuState(){
   return { level: P.level, focusing: !!P.focus, wearing: P.wearing, color: P.color,
     unlocked: [...un.filter(u => u.id).map(u => ({ id: u.id, label: u.label })), ...(P.evo || []).map(o => ({ id: o.id, label: `${o.rarity ? RSTARS[o.rarity] : '✨'} ${o.badge ? o.badge + ' ' : ''}${o.name}${o.series ? ' · ' + o.series : ''}` }))],
     boxes: (P.boxes || []).length,
+    skins: (P.skins || []).map(s => ({ id: s.id, label: `${s.rarity ? RSTARS[s.rarity] : '🎨'} ${s.name}${s.series ? ' · ' + s.series : ''}` })), skin: P.skin,
+    exprs: P.exprs || [],
+    faces: (P.faces || []).map(a => ({ id: a.acc, label: `${a.rarity ? RSTARS[a.rarity] : '🦆'} ${a.name}${a.series ? ' · ' + a.series : ''}` })), face: P.face,
+    costumes: (P.costumes || []).map(c => ({ id: c.costume, label: `${c.rarity ? RSTARS[c.rarity] : '🧸'} ${c.name}${c.series ? ' · ' + c.series : ''}` })), costume: P.costume,
+    headsets: (P.headsets || []).map(h => ({ id: h.id, label: `${h.rarity ? RSTARS[h.rarity] : '🎧'} ${h.name}${h.series ? ' · ' + h.series : ''}` })), headset: P.headset,
     colors: [{ id: 'classic', label: '🎧 Classic' }, ...un.filter(u => u.color).map(u => ({ id: u.color, label: u.label }))],
     nextUnlock: next ? `Next: ${next.label} at level ${next.level}` : 'Everything unlocked! 🏆' };
 }
@@ -559,29 +578,42 @@ function drawEvo(cx, t, R, o, ey){
 // ---------- blind boxes: a mystery outfit your Mind designs from your habits ----------
 const RSTARS = { common: '★', rare: '★★', super: '★★★', secret: '✦' }, RNAME = { common: 'Common', rare: 'Rare', super: 'Super Rare', secret: 'SECRET' };
 const RCOL = { common: '#9fd8ff', rare: '#b48cff', super: '#ffd84d', secret: '#ff7ad9' };
-let boxAnim = null;                                                   // { phase: 'shake' | 'pop', t0, box }
+let boxAnim = null, boxSpot = null;
+function boxHit(cxp, cyp){ return !!boxSpot && (P.boxes || []).length > 0 && !boxAnim && (cxp - boxSpot.x) ** 2 + (cyp - boxSpot.y + 8) ** 2 < 34 ** 2; }                                                   // { phase: 'shake' | 'pop', t0, box }
 function rollRarity(){ const r = Math.random(); return r < .03 ? 'secret' : r < .15 ? 'super' : r < .45 ? 'rare' : 'common'; }
+function askBoxDesign(b){ B.blindbox?.({ id: b.id, rarity: b.rarity, costumesOwned: (P.costumes || []).map(c => c.costume), facesOwned: (P.faces || []).map(a => a.acc), owned: [...(P.evo || []), ...(P.headsets || []), ...(P.costumes || []), ...(P.faces || [])].map(o => o.name), skins: (P.skins || []).map(s => s.name), exprs: P.exprs || [] }); }
 function earnBox(why){
   const box = { id: Date.now().toString(36), rarity: rollRarity(), t: Date.now(), why, design: null };
   (P.boxes ||= []).push(box); save(); window.__lastBox = box.id;
-  B.blindbox?.({ id: box.id, rarity: box.rarity, owned: (P.evo || []).map(o => o.name) });
-  later(() => { sfx('ding'); act('jump'); burst(['🎁', '❓', '✨'], 12);
-    show(`<span class="tag q">🎁 blind box</span><br>You earned a <b>blind box</b>! Something inside was designed by your Mind, just from your week…` +
-      `<div class="btns"><button data-pet="openbox">Open it!</button><button class="alt" data-pet="later">Later</button></div>`, { stick: true }); });
+  askBoxDesign(box);
+  later(() => { sfx('ding'); act('point'); burst(['🎁', '❓', '✨'], 12);
+    show(`<span class="tag q">🎁 surprise!</span><br>A <b>gift box</b> just appeared next to me… what's inside? 👀<br><i>Click the box to open it!</i>`, { ms: 9000 });
+    B.celebrate?.({ stage: 'box' }); });
 }
 B.on.blindboxReady?.(r => { const b = (P.boxes || []).find(x => x.id === r.id); if (!b) return; b.design = r; save(); if (boxAnim?.box === b && boxAnim.phase === 'wait') reveal(b); });
 function openBox(){
   const b = (P.boxes || [])[0]; if (!b || boxAnim) return;
-  sfx('boop'); boxAnim = { phase: 'shake', t0: now(), box: b }; forceHide();
+  sfx('boop'); boxAnim = { phase: 'shake', t0: now(), box: b }; forceHide(); B.celebrate?.({ stage: 'opening' });
   setTimeout(() => { if (b.design) reveal(b); else { boxAnim.phase = 'wait'; show('Your Mind is putting the finishing touches on it… 🎁', { ms: 6000 });
-    if (!b.asked) { b.asked = true; B.blindbox?.({ id: b.id, rarity: b.rarity, owned: (P.evo || []).map(o => o.name) }); } } }, 1300);
+    if (!b.asked) { b.asked = true; askBoxDesign(b); } } }, 1300);
 }
 function reveal(b){
-  const d = b.design, o = { ...d.outfit, rarity: b.rarity };
+  const d = b.design, type = d.type || 'outfit', o = { ...(d.item || d.outfit), rarity: b.rarity };
   boxAnim = { phase: 'pop', t0: now(), box: b, col: RCOL[b.rarity] };
-  P.boxes = P.boxes.filter(x => x !== b); if (!(P.evo ||= []).some(x => x.id === o.id)) P.evo.push(o); P.wearing = o.id; gainXp(b.rarity === 'secret' ? 60 : b.rarity === 'super' ? 40 : 20); save();
+  P.boxes = P.boxes.filter(x => x !== b);
+  if (type === 'outfit') { if (!(P.evo ||= []).some(x => x.id === o.id)) P.evo.push(o); P.wearing = o.id; }
+  if (type === 'skin') { (P.skins ||= []).push(o); P.skin = o.id; }
+  if (type === 'headset') { (P.headsets ||= []).push(o); P.headset = o.id; }
+  if (type === 'costume') { if (!(P.costumes ||= []).some(c => c.costume === o.costume)) P.costumes.push(o); P.costume = o.costume; }
+  if (type === 'face') { if (!(P.faces ||= []).some(a => a.acc === o.acc)) P.faces.push(o); P.face = o.acc; }
+  if (type === 'expression') { if (!(P.exprs ||= []).includes(o.expr)) P.exprs.push(o.expr); setTimeout(() => setMood?.(o.expr, 6500), 700); }
+  gainXp(b.rarity === 'secret' ? 60 : b.rarity === 'super' ? 40 : 20); save();
+  // the big reveal: a snapshot of the buddy already wearing / showing it goes to the celebration screen
+  setTimeout(() => { boxAnim = null; requestAnimationFrame(() => { let pic = null; try { pic = cv.toDataURL('image/png'); } catch {}
+    B.celebrate?.({ stage: 'reveal', type, item: o, rarity: b.rarity, line: d.line, why: d.why, pic }); }); }, 950);
   sfx('fanfare'); act('cheer'); burst(b.rarity === 'secret' ? ['💖', '🌈', '✨', '👑'] : b.rarity === 'super' ? ['⭐', '✨', '🌟'] : ['✨', '🎉'], b.rarity === 'common' ? 12 : 24);
-  show(`<span class="tag q" style="background:${RCOL[b.rarity]};color:#1b1f3a">${RSTARS[b.rarity]} ${RNAME[b.rarity]}</span><br><b>${esc((o.badge ? o.badge + ' ' : '') + o.name)}</b> <i>· ${esc(o.series)}</i>` +
+  const kindLabel = { outfit: '👕 new outfit', skin: '🎨 new skin', expression: '😊 new expression', headset: '🎧 new headset', costume: '🧸 new costume', face: '🦆 new face piece' }[type];
+  show(`<span class="tag q" style="background:${RCOL[b.rarity]};color:#1b1f3a">${RSTARS[b.rarity]} ${RNAME[b.rarity]} · ${kindLabel}</span><br><b>${esc((o.badge ? o.badge + ' ' : '') + o.name)}</b> <i>· ${esc(o.series)}</i>` +
     (d.line ? `<div style="margin-top:4px">${esc(d.line)}</div>` : '') + (d.why ? `<div style="margin-top:2px;opacity:.7;font-size:.9em">Inspired by: ${esc(d.why)}</div>` : '') +
     ((P.boxes || []).length ? `<div class="btns"><button data-pet="openbox">Open the next one (${P.boxes.length})</button></div>` : ''), { stick: true });
   setTimeout(() => { boxAnim = null; }, 1600);
@@ -606,8 +638,11 @@ function drawBox(cx, t, bx, by, s, rot, lidUp, glow){
 }
 function drawBoxes(cx, t, x, y, R){
   const n = (P.boxes || []).length; if (!n && !boxAnim) return;
-  const bx = x - R - 26, by = 196;
-  if (!boxAnim) { drawBox(cx, t, bx, by - Math.abs(Math.sin(t / 380)) * 4, 1, Math.sin(t / 700) * .06, 0, null);
+  const bx = x - R - 32, by = 192; boxSpot = { x: bx, y: by };
+  if (!boxAnim) { const pulse = .5 + .5 * Math.sin(t / 260); cx.save(); const gl = cx.createRadialGradient(bx, by - 6, 2, bx, by - 6, 44); gl.addColorStop(0, `rgba(255,220,120,${.35 + pulse * .35})`); gl.addColorStop(1, 'rgba(255,200,80,0)');
+    cx.fillStyle = gl; cx.beginPath(); cx.arc(bx, by - 6, 44, 0, 7); cx.fill(); cx.restore();
+    drawBox(cx, t, bx, by - Math.abs(Math.sin(t / 380)) * 6, 1.5 + pulse * .06, Math.sin(t / 700) * .08, 0, null);
+    cx.save(); cx.font = 'bold 10px system-ui'; cx.textAlign = 'center'; cx.fillStyle = '#ff2f6e'; cx.beginPath(); cx.roundRect(bx - 15, by - 52, 30, 14, 7); cx.fill(); cx.fillStyle = '#fff'; cx.fillText('NEW!', bx, by - 41.5); cx.restore();
     if (n > 1) { cx.save(); cx.fillStyle = '#ff4d79'; cx.beginPath(); cx.arc(bx + 16, by - 22, 7, 0, 7); cx.fill(); cx.fillStyle = '#fff'; cx.font = 'bold 9px system-ui'; cx.textAlign = 'center'; cx.fillText(n, bx + 16, by - 19); cx.restore(); }
     return; }
   const e = (now() - boxAnim.t0) / 1000;
@@ -624,8 +659,12 @@ function wearing(){
   if (!P.wearing && new Date().getDay() === 5 && hourNow() >= 15) return 'party';
   return P.wearing;
 }
+
+// ---------- headsets (blind-box prizes): a new material for the real headset, painted in buddy.js / materials.js ----------
+const currentHeadset = () => (peek && peek.headset) ? peek.headset : (P.headsets || []).find(h => h.id === P.headset) || null;
 function drawBack(cx, t, R){ if (wearing() === 'flower') { /* drawn in front */ } }
 function drawFront(cx, t, R){
+  if (wornArt()) return;                                         // a costume or a redrawn item is a full look: the old drawn hats wait
   const w = wearing(), ey = -R * .12, gap = R * .27;
   cx.save();
   if (w && String(w).startsWith('evo:')) { const o = (peek && peek.outfit.id === w) ? peek.outfit : (P.evo || []).find(x => x.id === w); if (o) drawEvo(cx, t, R, o, ey); }
@@ -733,6 +772,19 @@ let snoreT = null;
 B.on.sleep?.(() => { showNeeds(false); clearInterval(snoreT); let n = 0; snoreT = setInterval(() => { if (!S.asleep || n++ > 5) return clearInterval(snoreT); noise_snore(); }, 6000); });
 function noise_snore(){ if (INFO.sounds === false || INFO.quiet || inCall) return; sfx('purr', .5); }
 
-window.PET = { earnBox, openBox, isWearing: () => !!wearing() && !S.asleep || (!!wearing() && wearing() !== 'shades'), drawBack, drawFront, drawProps, drawEye, hoverMove, overHand, highFive, dizzy, flung, poked, local, chatted, menuState, onAct,
+// the look being worn as full art: a costume, or a hat/accessory that has been redrawn in the new style (its remake)
+// what is drawn: a full costume (hoodies, spacesuit…), or the one shared body with merch layers on it
+const layerOf = id => { const L = window.LAYER_SPECS || {}; if (!id) return null; if (L[id]) return id;
+  const hit = Object.values(L).find(l => l.remakeOf === id || l.from === id); return hit ? hit.id : null; };
+const wornLayers = () => { const out = []; const c = P.costume && layerOf(P.costume); if (c) out.push(c);
+  const w = layerOf(wearing()); if (w && !out.includes(w)) out.push(w); return out; };
+const wornArt = () => {
+  if (P.costume && window.COSTUME_SPECS?.[P.costume] && !layerOf(P.costume)) return P.costume;   // a full-look costume
+  const w = wearing();
+  if (w && !layerOf(w)) { const r = window.REMAKES?.[w]; if (r && window.COSTUME_SPECS?.[r]) return r;                 // e.g. halo → Little Angel
+    if (window.COSTUME_SPECS?.base) return null; }                                                                    // not redrawn yet: old drawn hat on the old body
+  return window.COSTUME_SPECS?.base ? 'base' : null;
+};
+window.PET = { layers: wornLayers, faceAcc: () => (P.face && window.ACC_SPECS?.[P.face]) ? P.face : null, costume: wornArt, headsetStyle: () => P.costume ? null : (currentHeadset()?.style || null), previewHeadset: (h, ms = 9000) => { peek = { headset: h, outfit: { id: P.wearing }, until: now() + ms }; }, earnBox, openBox, boxHit, skin: () => (P.skins || []).find(s => s.id === P.skin) || null, hasExpression: id => (P.exprs || []).includes(id), isWearing: () => !!wearing() && !S.asleep || (!!wearing() && wearing() !== 'shades'), drawBack, drawFront, drawProps, drawEye, hoverMove, overHand, highFive, dizzy, flung, poked, local, chatted, menuState, onAct,
   muted: () => inCall, lastTouch: () => lastTouch, musicPlaying: () => musicPlaying, sfx, _state: P, _feed: feed, _play: play, _focus: startFocus };
 })();
