@@ -26,10 +26,14 @@ function render(st){
     <div class="btns"><button class="go" data-op="retry" ${!st.hasKey ? 'disabled' : ''}>🔄 Try again</button><button data-op="skip">✕ Skip it</button></div></div>`;
   else v.innerHTML = `<div class="card"><div class="name" style="font-size:17px">No design waiting</div><div class="outfit" style="margin-top:6px">${st.left} costume${st.left === 1 ? '' : 's'} left to win. ${st.left >= 2 ? 'Your Mind designs a new one once fewer than 2 are left.' : 'Your Mind will design a new one ' + (st.nextRun > Date.now() ? 'on ' + when(st.nextRun) : 'soon') + '.'}</div>
     ${st.remakeLeft ? `<div class="outfit" style="margin-top:10px">👒 <b>Wardrobe remake:</b> ${st.remakeLeft} of your hats and accessories can be redrawn in the new style.</div>` : ''}
-    <div class="btns">${st.remakeLeft ? `<button class="go" data-op="remake" ${!st.hasKey || st.busy ? 'disabled' : ''}>👒 Remake my wardrobe</button>` : ''}<button class="go" data-op="design" ${!st.hasKey || st.busy ? 'disabled' : ''}>✨ Design one now</button><button data-op="import">📁 Use my own picture</button></div></div>`;
+    <div class="btns">${st.remakeLeft ? `<button class="go" data-op="remake" ${!st.hasKey || st.busy ? 'disabled' : ''}>👒 Remake my wardrobe</button>` : ''}<button class="go" data-op="design" ${!st.hasKey || st.busy ? 'disabled' : ''}>✨ Design one now</button><button data-op="import">📁 Use my own picture</button></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><input id="want" maxlength="200" placeholder="Or ask for one thing: a red knitted bobble hat" style="flex:1;min-width:0;padding:9px 12px;border-radius:10px;border:1px solid #ffffff33;background:#ffffff14;color:inherit;font:inherit" ${!st.hasKey || st.busy ? 'disabled' : ''}><button class="go" data-op="want" ${!st.hasKey || st.busy ? 'disabled' : ''}>🎩 Draw this</button></div></div>`;
   $('hist').innerHTML = st.history?.length ? '<b>Your past answers</b><br>' + st.history.slice().reverse().map(h => `${h.decision === 'approved' ? '✅' : '✕'} ${esc(h.name)}`).join('<br>') : 'Your answers help your Mind design costumes you\'ll love.';
 }
-document.addEventListener('click', e => { const b = e.target.closest('[data-op]'); if (b && !b.disabled) S.op(b.dataset.op); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-op]'); if (!b || b.disabled) return;
+  if (b.dataset.op === 'want') { const t = ($('want')?.value || '').trim(); if (t.length < 3) { $('want')?.focus(); return; } S.op('design', t); return; }
+  S.op(b.dataset.op); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target?.id === 'want') document.querySelector('[data-op="want"]')?.click(); });
 S.on(render); S.state().then(render);
 })();
 
@@ -46,7 +50,8 @@ async function lookPreview(L){
       g.fillStyle = '#fff'; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); g.fillStyle = '#101018'; g.beginPath(); g.ellipse(x + rx * .1, y + ry * .05, rx * .55, ry * .55, 0, 0, 7); g.fill();
       g.fillStyle = '#fff'; g.beginPath(); g.arc(x + rx * .3, y - ry * .2, rx * .16, 0, 7); g.fill(); }
     g.fillStyle = '#0a0612'; g.beginPath(); g.ellipse(P(F.mouth[0]), P(F.mouth[1]), 15, 18, 0, 0, 7); g.fill(); }
-  if (!hat) g.drawImage(l, 0, 0, N, N); if (f) g.drawImage(part(f), 0, 0, N, N); if (hat) { g.drawImage(l, 0, 0, N, N); if (c) g.drawImage(part(c), 0, 0, N, N); }
+  if (L.top) g.drawImage(l, 0, 0, N, N);                         // cut from the green mannequin: the item goes on top, as drawn
+  else { if (!hat) g.drawImage(l, 0, 0, N, N); if (f) g.drawImage(part(f), 0, 0, N, N); if (hat) { g.drawImage(l, 0, 0, N, N); if (c) g.drawImage(part(c), 0, 0, N, N); } }
   const o = document.createElement('canvas'); o.width = o.height = 600; o.getContext('2d').drawImage(cv, 110, 120, 680, 680, 0, 0, 600, 600); return o.toDataURL('image/png');
 }
 new MutationObserver(() => { const im = document.querySelector('img.pic[data-look]'); if (!im || im.dataset.done || !window.__look) return; im.dataset.done = '1';

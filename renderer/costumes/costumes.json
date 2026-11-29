@@ -344,5 +344,93 @@
   "why": "your Crown, redrawn in the new style",
   "made": "mind",
   "remakeOf": "crown"
+ },
+ "remake-wizard": {
+  "id": "remake-wizard",
+  "name": "Wizard",
+  "file": "costumes/remake-wizard.png",
+  "L": {
+   "c": [
+    241.4,
+    382.8
+   ],
+   "rx": 50.8,
+   "ry": 47.6
+  },
+  "R": {
+   "c": [
+    407.4,
+    394.2
+   ],
+   "rx": 51.2,
+   "ry": 51.7
+  },
+  "mouth": [
+   317.4,
+   517.4
+  ],
+  "mic": [
+   324.4,
+   587.8
+  ],
+  "tone": "#4468b6",
+  "tips": [
+   [
+    590.1,
+    222.5
+   ]
+  ],
+  "series": "Wardrobe remake",
+  "why": "your Wizard, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "wizard"
+ },
+ "pink-bunny-ears-bdw": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Pink bunny ears",
+  "series": "Made By Me",
+  "why": "You asked me for it",
+  "made": "mind"
  }
 }

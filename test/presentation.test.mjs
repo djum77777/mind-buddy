@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { presentationScript, wantsPresentation, PRESENT_END } from '../lib/presentation.js';
+const ok = (n, m) => console.log(`  ✓ ${n}. ${m}`);
+const S = presentationScript({ name: 'Mariana', layers: ['sunset-cap', 'party-hat', 'shades', 'remake-flower', 'bowtie', 'remake-crown'], costumes: ['teddy', 'dino'] });
+assert.ok(S.length >= 8); assert.equal(S[S.length - 1].final, true);
+const lines = S.flatMap(s => s.steps.map(t => t.say).filter(Boolean));
+assert.match(lines[0], /spare human, Mariana/); assert.match(lines[1], /human creator/i);
+assert.ok(lines.every(l => l.length < 260 && !/[*#\[\]]/.test(l)), 'spoken lines stay short plain text');
+ok(1, 'the script opens with the "spare human… oops, human creator" joke and every line is short plain speech');
+const demos = S.flatMap(s => s.steps.map(t => t.demo).filter(Boolean));
+assert.deepEqual(demos, ['radio-on', 'radio-off', 'arcade-open', 'arcade-close']);
+const acts = new Set(S.flatMap(s => s.steps.map(t => t.action).filter(Boolean))); for (const a of ['jump', 'roll', 'flip', 'cheer']) assert.ok(acts.has(a), a);
+const moods = new Set(S.flatMap(s => s.steps.map(t => t.mood).filter(Boolean))); for (const m of ['teary', 'beaming', 'mischief']) assert.ok(moods.has(m), m);
+const worn = S.find(s => s.id === 'wardrobe').steps.filter(t => t.wear).map(t => JSON.stringify(t.wear));
+assert.ok(worn.some(w => w.includes('party-hat') && w.includes('shades')) && worn.some(w => w.includes('teddy')));
+assert.ok(!JSON.stringify(S).includes('remake-wizard'), 'only merch she owns is worn');
+ok(2, 'live demos (radio, arcade), moves (jump, roll, flip), feelings (teary, beaming) and only owned merch in the wardrobe show');
+for (const t of ['present yourself', "Wake up, buddy. It's your show time. Present yourself.", 'introduce yourself', 'Buddy, start your presentation', 'presentasi dong', 'perkenalkan dirimu', 'Yes, present!']) assert.equal(wantsPresentation(t), 'yes', t);
+for (const t of ['So do you recall yesterday meeting when I told you to present yourself? Yeah, everyone told me like, "Oh, we are so good." I\'m so proud of you, buddy.',
+  'The presentation you presented was so amazing and everyone liked it', 'I have a presentation tomorrow', 'play radio', 'You did a great job when you introduce yourself']) assert.equal(wantsPresentation(t), 'no', t);
+assert.equal(wantsPresentation('Hmm I am thinking maybe at some point in the afternoon you could present yourself to the whole team that is visiting'), 'maybe');
+assert.ok(PRESENT_END.test('stop the presentation') && !PRESENT_END.test('next'));
+ok(3, 'only a short direct request starts it; stories and compliments about the presentation never do; unclear ones ask first');
+assert.match(presentationScript({}).at(0).steps[0].say, /spare human, my human/);
+ok(4, 'without a name it still works ("my human")');
+console.log('\nAll 4 presentation checks passed.');

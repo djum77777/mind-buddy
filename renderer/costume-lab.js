@@ -177,4 +177,80 @@ window.cutLayer = async function(spriteUrl, hsUrl, spec, baseUrl, baseHsUrl, bas
   ag.setTransform(1, 0, 0, 1, 0, 0); ag.putImageData(img, 0, 0);
   return { layer: al.toDataURL('image/png'), pixels: n, scale: Math.round(s * 1000) / 1000 };
 };
+
+// ---- merch drawn on the GREEN MANNEQUIN (magenta background): everything green or magenta goes, what is left is the item.
+// No guessing which pixels are "buddy": nothing of the buddy is in the picture. Lined up with our body by the mannequin's outline.
+window.cutMannequin = async function(rawUrl, baseUrl, slot, outfit = ''){
+  const im = await load(rawUrl), W = im.naturalWidth, H = im.naturalHeight, N = W * H, c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+  const img = g.getImageData(0, 0, W, H), d = img.data, green = new Uint8Array(N), item = new Uint8Array(N), kk = new Float32Array(N);
+  let gx0 = W, gx1 = 0, gy1 = 0, ng = 0, nm = 0;
+  for (let i = 0; i < N; i++){ const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], kg = gg - Math.max(r, b), km = Math.min(r, b) > 195 ? Math.min(r, b) - 2.2 * gg : -99; kk[i] = Math.max(kg - 15, km - 25);   // magenta = strong red+blue with almost no green (so lilac, pink and purple items survive)
+    if (kg > 45) { green[i] = 1; ng++; const x = i % W, y = (i / W) | 0; if (x < gx0) gx0 = x; if (x > gx1) gx1 = x; if (y > gy1) gy1 = y; } else if (km > 60) nm++;
+    else if (kg > 8 && gg < 125) kk[i] = 60;                                    // the mannequin's own dark-green shadow under the item
+    else item[i] = 1; }
+  if (ng < N * .05) throw new Error('no green mannequin in the picture');
+  // green that belongs to the ITEM (an emerald on a crown, a green stripe): small green islands that never touch the background
+  // and are not part of the mannequin's big green shape. They stay; only the mannequin and the background are removed.
+  { const gr = regions(green, W, H), touch = new Uint8Array(gr.comps.length); let big = 0;
+    for (let k = 1; k < gr.comps.length; k++) if (gr.comps[k].n > big) big = gr.comps[k].n;
+    for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (!k || touch[k]) continue; const x = i % W;
+      for (const j of [x > 0 ? i - 1 : i, x < W - 1 ? i + 1 : i, i >= W ? i - W : i, i < N - W ? i + W : i]) { const r = d[j * 4], gg = d[j * 4 + 1], b = d[j * 4 + 2]; if (Math.min(r, b) > 195 && Math.min(r, b) - 2.2 * gg > 60) { touch[k] = 1; break; } } }
+    for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (k && !touch[k] && gr.comps[k].n < Math.min(big * .03, N * .004)) { green[i] = 0; item[i] = 1; kk[i] = -99; } } }
+  if (nm < N * .15) throw new Error('the background is not magenta');
+  // the item: the big piece plus anything at least 10% of its size (crumbs, sparkles and burst marks go)
+  const er = new Uint8Array(N); for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++){ const i = y * W + x; if (item[i] && item[i - 2] && item[i + 2] && item[i - 2 * W] && item[i + 2 * W]) er[i] = 1; }
+  const rg = regions(er, W, H); let top = 0; for (let k = 1; k < rg.comps.length; k++) top = Math.max(top, rg.comps[k].n);
+  if (top < N * .002) throw new Error('no item found on the mannequin');
+  const core = new Uint8Array(N); for (let i = 0; i < N; i++){ const k = rg.lab[i]; if (k && rg.comps[k].n >= top * .1) core[i] = 1; }
+  const keep = grow(core, W, H, 4), soft = grow(core, W, H, 2); let n = 0;
+  for (let i = 0; i < N; i++){ let a = keep[i] && item[i] ? 1 : keep[i] ? Math.max(0, Math.min(1, 1 - kk[i] / 40)) : 0; if (a && !soft[i]) a *= .6;
+    const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2]; if (kk[i] === -99) { /* the item's own green: leave its colour alone */ } else if (a && gg > Math.max(r, b)) d[i * 4 + 1] = Math.max(r, b);          // take the green glow off the edge
+    else if (a && a < 1 && Math.min(r, b) - 2.2 * gg > -40) { const t = Math.max(gg, Math.min(r, b) * .6); d[i * 4] = Math.min(r, Math.max(t, r - 60)); d[i * 4 + 2] = Math.min(b, t); }   // and the magenta one
+    d[i * 4 + 3] = Math.round(255 * a); if (a > .5) n++; }
+  g.putImageData(img, 0, 0);
+  // line up: same width as our body, same left edge and bottom
+  const S = 896, base = await load(baseUrl), bc = canvas(S, S), bg = bc.getContext('2d', { willReadFrequently: true }); bg.drawImage(base, 0, 0, S, S);
+  const bd = bg.getImageData(0, 0, S, S).data; let bx0 = S, bx1 = 0, by1 = 0; for (let i = 0; i < S * S; i++) if (bd[i * 4 + 3] > 60) { const x = i % S, y = (i / S) | 0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y > by1) by1 = y; }
+  const s = (bx1 - bx0) / (gx1 - gx0), tx = bx0 - gx0 * s, ty = by1 - gy1 * s;
+  let lc = canvas(S, S), lg = lc.getContext('2d'); lg.imageSmoothingQuality = 'high'; lg.drawImage(c, tx, ty, W * s, H * s);
+  let fitNote = '';
+  // FIT CHECK (head pieces): measured from the hats she approved. If the drawing came out too small, too big, too low or off-centre,
+  // move it, and nudge its size by at most ±12% (a wrongly shaped hat needs a redraw, not a big resize), so its lower edge sits where a hat of that kind belongs on our head.
+  if (slot === 'head') {
+    const kind = (o => { o = String(o || '').toLowerCase(); if (/glasses|goggles|shades|monocle|visor|\bmask\b/.test(o)) return 'eyewear'; if (/crown|tiara|diadem|circlet|wreath|garland/.test(o)) return 'crown'; if (/party|\bcone\b|birthday|dunce/.test(o)) return 'cone'; if (/wizard|witch|top hat|sombrero|cowboy|stetson|fedora|\bchef|toque blanche|pirate|tricorn|sun ?hat|straw hat/.test(o)) return 'tall'; if (/beanie|bobble|toque|beret|\bcap\b|bonnet|\bhood\b|bucket hat|\bknit|balaclava|turban|\bhat\b|helmet|bandana|headscarf/.test(o)) return 'soft'; return 'accent'; })(outfit);
+    const T = { soft: { w: 374, cx: 455, brim: 312 }, crown: { w: 313, cx: 468, brim: 262 }, tall: { w: 402, cx: 458, brim: 330 }, cone: { w: 197, cx: 510, brim: 281 } }[kind];
+    if (T) {
+      const ld = lg.getImageData(0, 0, S, S).data, on = (x, y) => ld[(y * S + x) * 4 + 3] > 128; let x0 = S, x1 = 0;
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (on(x, y)) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+      if (x1 > x0) {
+        const lows = []; for (let x = Math.round(x0 + (x1 - x0) * .2); x <= x1 - (x1 - x0) * .2; x++) for (let y = S - 1; y >= 0; y--) if (on(x, y)) { lows.push(y); break; }
+        lows.sort((a, b) => a - b); const brim = lows[lows.length >> 1] || 0, cx = (x0 + x1) / 2, w = x1 - x0;
+        const k = Math.max(.88, Math.min(1.12, T.w / w)), off = Math.abs(brim - T.brim) > 12 || Math.abs(cx - T.cx) > 25 || Math.abs(k - 1) > .08;
+        if (off) { const fc = canvas(S, S), fg = fc.getContext('2d'); fg.imageSmoothingQuality = 'high';
+          fg.translate(T.cx, T.brim); fg.scale(k, k); fg.translate(-cx, -brim); fg.drawImage(lc, 0, 0); lc = fc; lg = fg;
+          fitNote = `${kind} hat refitted: width ${w}→${Math.round(w * k)}, lower edge y ${brim}→${T.brim}, centre x ${Math.round(cx)}→${T.cx}`; }
+        else fitNote = `${kind} hat fits as drawn`;
+      }
+    }
+  }
+  const sc = canvas(S, S), sg = sc.getContext('2d'); sg.drawImage(bc, 0, 0); sg.drawImage(lc, 0, 0);
+  return { layer: lc.toDataURL('image/png'), sprite: sc.toDataURL('image/png'), pixels: Math.round(n * s * s), scale: Math.round(s * 1000) / 1000, fit: fitNote };
+};
+
+// a slide picture from painter.buddy: cut the plain background away (from the corners) so it floats on the hologram
+window.cutBg = async function(src){
+  const im = await load(src), W = im.naturalWidth, H = im.naturalHeight, c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+  const img = g.getImageData(0, 0, W, H), d = img.data, N = W * H; let opaque = 0; for (let i = 0; i < N; i += 97) if (d[i * 4 + 3] > 250) opaque++;
+  const gs = (() => { let n = 0; for (const i of [0, W - 1, N - W, N - 1, W >> 1, N - (W >> 1)]) if (d[i * 4 + 1] > 150 && d[i * 4 + 1] > d[i * 4] + 60 && d[i * 4 + 1] > d[i * 4 + 2] + 60) n++; return n >= 4; })();
+  if (gs) {                                                    // green screen: key the green out everywhere (also between props), soften the edge, take the green tint off
+    for (let i = 0; i < N; i++){ const r = d[i * 4], g2 = d[i * 4 + 1], b = d[i * 4 + 2], k = g2 - Math.max(r, b);
+      if (k > 90) d[i * 4 + 3] = 0; else if (k > 25) { d[i * 4 + 3] = Math.round(255 * (1 - (k - 25) / 65)); d[i * 4 + 1] = Math.max(r, b); } else if (k > 0 && g2 > 120) d[i * 4 + 1] = Math.max(r, b) + (k >> 2); }
+    g.putImageData(img, 0, 0); }
+  else if (opaque / (N / 97) > .95) { const bg = [d[0], d[1], d[2]], near = i => Math.abs(d[i * 4] - bg[0]) + Math.abs(d[i * 4 + 1] - bg[1]) + Math.abs(d[i * 4 + 2] - bg[2]) < 54;
+    const seen = new Uint8Array(N), st = [0, W - 1, N - W, N - 1];
+    while (st.length){ const p = st.pop(); if (seen[p] || !near(p)) continue; seen[p] = 1; d[p * 4 + 3] = 0; const x = p % W;
+      if (x > 0) st.push(p - 1); if (x < W - 1) st.push(p + 1); if (p >= W) st.push(p - W); if (p < N - W) st.push(p + W); }
+    g.putImageData(img, 0, 0); }
+  const S = 768, o = canvas(S, S), s = Math.min(S / W, S / H); o.getContext('2d').drawImage(c, (S - W * s) / 2, (S - H * s) / 2, W * s, H * s); return o.toDataURL('image/png');
+};
 })();

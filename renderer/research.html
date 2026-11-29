@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Buddy research</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<style>
+  :root{--ink:#e9f6ff;--dim:#9fc2e6;--cy:#5fe1ff;--pk:#ff7ad9;--vi:#8b6bff;--card:#0d1a4d99}
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);user-select:none}
+  #p{position:absolute;inset:10px;border-radius:22px;background:linear-gradient(160deg,#101b5ef2,#070c2ef5 60%,#120a3ef5);border:1px solid #7fe3ff55;
+     box-shadow:0 0 0 1px #ffffff10 inset,0 0 40px #3fb5ff44,0 18px 50px #000a;display:flex;flex-direction:column;overflow:hidden;animation:beam .5s cubic-bezier(.2,1.2,.4,1)}
+  @keyframes beam{from{opacity:0;transform:scale(.6) translateY(40px);filter:blur(6px)}}
+  #p::before{content:'';position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 4px);border-radius:22px}
+  #hd{-webkit-app-region:drag;cursor:grab;display:flex;align-items:center;gap:10px;padding:14px 16px 8px}
+  #hd .badge{font-size:11px;font-weight:800;letter-spacing:.12em;padding:4px 9px;border-radius:99px;background:linear-gradient(90deg,var(--cy),var(--vi));color:#06103a}
+  #hd h1{font-size:17px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #hd button{-webkit-app-region:no-drag}
+  .ib{all:unset;cursor:pointer;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:1px solid #9fe6ff55;background:#0a1440aa;color:#bfe9ff;font-size:13px}
+  .ib:hover{background:#ffffff22;color:#fff} #close:hover{background:#ff4f8b55}
+  .hb{all:unset;-webkit-app-region:no-drag;cursor:pointer;font-size:12px;font-weight:700;padding:5px 10px;border-radius:9px;border:1px solid #7fe3ff44;background:#0b1850aa;color:#cfeeff;white-space:nowrap}
+  .hb:hover{border-color:var(--pk)} .hb.on{background:#ffd84d2e;border-color:#ffd84d99;color:#ffe9a0} .hb[disabled]{opacity:.45;cursor:default}
+  #upd{font-size:11px;color:var(--dim);white-space:nowrap}
+  #grip{position:absolute;right:14px;bottom:14px;width:16px;height:16px;cursor:nwse-resize;z-index:5;-webkit-app-region:no-drag;
+        background:linear-gradient(135deg,transparent 45%,#7fe3ff88 45% 52%,transparent 52% 64%,#7fe3ff88 64% 71%,transparent 71% 83%,#7fe3ff88 83% 90%,transparent 90%)}
+  .was{display:block;font-size:10.5px;font-weight:700} .was.dn{color:#7dffb0} .was.up{color:#ff9fc4}
+  #q{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 6px}
+  .chip{font-size:11.5px;padding:3px 9px;border-radius:99px;background:#ffffff12;border:1px solid #ffffff1c;color:var(--dim)}
+  .chip b{color:var(--ink);font-weight:600}
+  #sum{padding:4px 16px 8px;font-size:14px;color:#dff3ff}
+  #bar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 16px 10px;border-bottom:1px solid #ffffff12}
+  .tg{all:unset;cursor:pointer;font-size:12px;font-weight:600;padding:5px 11px;border-radius:99px;border:1px solid #7fe3ff44;background:#0b1850aa;color:#cfeeff}
+  .tg:hover{border-color:var(--pk)} .tg.on{background:linear-gradient(90deg,#2fb6ff,#8b6bff);border-color:transparent;color:#fff}
+  #list{flex:1;overflow-y:auto;padding:10px 12px 6px;display:flex;flex-direction:column;gap:9px}
+  #list::-webkit-scrollbar{width:7px} #list::-webkit-scrollbar-thumb{background:#7fe3ff33;border-radius:4px}
+  .card{position:relative;display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:11px 13px;border-radius:15px;background:var(--card);border:1px solid #7fe3ff26;
+        animation:rise .35s both;transition:border-color .2s,transform .2s}
+  .card:hover{border-color:#7fe3ff77;transform:translateY(-1px)}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}}
+  .card .t{font-weight:700;font-size:14.5px} .card .s{font-size:12px;color:var(--dim)}
+  .card .pr{grid-row:1/3;grid-column:2;text-align:right;align-self:center}
+  .card .pr b{display:block;font-size:20px;background:linear-gradient(90deg,#7ff0ff,#ffb3ec);-webkit-background-clip:text;color:transparent}
+  .card .pr span{font-size:10.5px;color:var(--dim)}
+  .card .f{grid-column:1/3;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#cfe6ff}
+  .card .f i{font-style:normal;color:var(--dim)}
+  .card .tags{grid-column:1/3;display:flex;gap:5px;flex-wrap:wrap}
+  .card .tags span{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;background:#5fe1ff22;color:#9ff0ff}
+  .card .tags span.bad{background:#ff4f8b22;color:#ff9fc4}
+  .card .act{grid-column:1/3;display:flex;gap:6px;margin-top:3px;flex-wrap:wrap}
+  .ab{all:unset;cursor:pointer;font-size:12px;font-weight:600;padding:5px 10px;border-radius:9px;background:#ffffff10;border:1px solid #ffffff22;color:#e6f6ff}
+  .ab:hover{background:#ffffff22} .ab.go{background:linear-gradient(90deg,#2fb6ff,#8b6bff);border-color:transparent}
+  .ab.on{background:#ffd84d33;border-color:#ffd84d88;color:#ffe9a0}
+  .src{font-size:10.5px;color:var(--dim);align-self:center;margin-left:auto}
+  #ft{padding:8px 14px 12px;border-top:1px solid #ffffff12;display:flex;flex-direction:column;gap:7px}
+  #fu{display:flex;gap:6px;flex-wrap:wrap}
+  #ask{display:flex;gap:6px} #ask input{flex:1;min-width:0;padding:8px 12px;border-radius:11px;border:1px solid #7fe3ff44;background:#ffffff0d;color:var(--ink);font:inherit;font-size:13px;outline:none}
+  #ask input:focus{border-color:var(--cy)}
+  #note{font-size:11px;color:var(--dim)}
+  .remind{position:absolute;right:10px;bottom:44px;background:#0a1440f5;border:1px solid #7fe3ff55;border-radius:12px;padding:6px;display:flex;flex-direction:column;gap:4px;z-index:3;box-shadow:0 8px 20px #000a}
+  #load{flex:1;display:grid;place-items:center;text-align:center;gap:10px;padding:30px}
+  .radar{width:120px;height:120px;border-radius:50%;border:1px solid #5fe1ff55;position:relative;background:radial-gradient(circle,#5fe1ff18,transparent 70%);margin:0 auto}
+  .radar::after{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,#5fe1ff88,transparent 25%);animation:spin 1.6s linear infinite}
+  @keyframes spin{to{transform:rotate(1turn)}}
+  .muted{color:var(--dim);font-size:13px}
+</style></head>
+<body><div id="p">
+  <div id="hd"><span class="badge">RESEARCH</span><h1 id="title">Scouting…</h1><span id="upd"></span><button class="hb" id="pin" title="Keep this page in the menu">📌 Save page</button><button class="hb" id="refresh" title="Search again for the latest prices">🔄 Refresh</button><button class="ib" id="min" title="Minimize">—</button><button class="ib" id="close" title="Close (Esc)">✕</button></div>
+  <div id="body"></div>
+  <div id="grip" title="Drag to resize"></div>
+</div><script src="research.js"></script></body></html>

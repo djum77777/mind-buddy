@@ -4,7 +4,8 @@ const B = window.buddy || mockBridge();          // mockBridge = for trying the 
 const cv = document.getElementById('cv'), cx = cv.getContext('2d');
 const bubble = document.getElementById('bubble'), tail = document.getElementById('tail'), chip = document.getElementById('chip');
 const askBox = document.getElementById('ask'), askIn = document.getElementById('askIn');
-function fitCanvas(){ const d = Math.max(1, window.devicePixelRatio || 1); cv.width = Math.round(280 * d); cv.height = Math.round(230 * d); cx.setTransform(d, 0, 0, d, 0, 0); }
+function fitCanvas(){ const d = Math.max(1, window.devicePixelRatio || 1); cv.width = Math.round(280 * d); cv.height = Math.round((230 + HEADROOM) * d); cx.setTransform(d, 0, 0, d, 0, HEADROOM * d); }
+const HEADROOM = 64;                           // extra canvas above the head, so tall hats are not cut off (drawing coordinates stay the same)
 fitCanvas(); addEventListener('resize', fitCanvas);
 const HX = 140, HY = 130, R = 64;               // head centre + radius (CSS px)
 let INFO = { name: 'Buddy', quiet: false };
@@ -20,7 +21,7 @@ const now = () => performance.now();
 const GESTURE = { wave: 'five', hi: 'five', cheer: 'fist', jump: 'fist', ok: 'ok',   // (no hand for plain nods: it nods along to music)
   yes: 'ok', agree: 'ok', love: 'shaka', giggle: 'shaka', cool: 'shaka',
   point: 'point', show: 'point', offer: 'offer', welcome: 'offer', dance: 'spread', shrug: 'spread', ta_da: 'spread' };
-function act(a, ms = 1100){ if (!a) return; window.PET?.onAct?.(a); S.action = a; S.actionT = now() + ms; if (GESTURE[a]) { S.gesture = GESTURE[a]; S.handT = 1; }
+function act(a, ms = 1100){ if (!a) return; if (a === 'wave') setPose('wave', 2000); if (a === 'kiss') { setPose('kiss', 2600); kissSound(.1); burst(['💕', '💗'], 6); } window.PET?.onAct?.(a); S.action = a; S.actionT = now() + ms; if (GESTURE[a]) { S.gesture = GESTURE[a]; S.handT = 1; }
   if (a === 'cheer') burst(['🎉', '✨', '⭐'], 14); if (a === 'jump' || a === 'dance') S.antV += 0.5; }
 function burst(chars, n, opts = {}){ for (let i = 0; i < n; i++) S.fx.push({ ch: chars[i % chars.length], x: HX + (Math.random() - .5) * 90, y: HY - 20 + (Math.random() - .5) * 30,
   vx: (Math.random() - .5) * 2.4, vy: -1.5 - Math.random() * 2.5, g: opts.g ?? .07, life: 1, size: opts.size || 15 + Math.random() * 6, rot: (Math.random() - .5) * .6 }); }
@@ -31,7 +32,7 @@ const C = { blue: '#2f7dff', blue2: '#0d47c9', blueHi: '#9cd0ff', ink: '#0d1033'
 window.BUDDY_COLORS = C;
 function draw(){
   const t = now();
-  cx.clearRect(0, 0, 280, 230);
+  cx.clearRect(0, -HEADROOM, 280, 230 + HEADROOM);
   // springy antenna + breathing
   S.antV += (-S.antA * .08) - S.antV * .08; S.antA += S.antV;
   S.bob = Math.sin(t / (S.asleep ? 1300 : 700)) * (S.asleep ? 2.2 : 1.6);
@@ -44,10 +45,15 @@ function draw(){
   if (a === 'jump' || a === 'cheer') y -= Math.sin(Math.min(1, p * 1.2) * Math.PI) * 26;
   if (a === 'dance') { x += Math.sin(t / 110) * 9; rot = Math.sin(t / 110) * .12; }
   if (a === 'spin') rot = p * Math.PI * 2;
+  if (a === 'roll') { const q = Math.sin(p * Math.PI); x += q * 40; rot = (p < .5 ? p : 1 - p) * Math.PI * 4; y += Math.abs(Math.sin(p * Math.PI * 4)) * -5; }   // rolls out like a ball and rolls back
   if (a === 'nod') y += Math.sin(p * Math.PI * 4) * 4;
   if (a === 'shrug') rot = Math.sin(p * Math.PI * 2) * .1;
   if (S.ring > 0) { rot += Math.sin(t / 28) * .07 * S.ring; S.ring = Math.max(0, S.ring - .004); }
-  if (S.asleep) rot = -.16;
+  const PZ = poseNow(t); if (S.asleep) rot = PZ === 'sleep' ? 0 : -.16;
+  if (PZ === 'sleep') sy *= 1 + Math.sin(t / 1300) * .018;                                  // slow breathing on the pillow
+  if (PZ === 'wave') rot += Math.sin(t / 110) * .06;
+  if (PZ === 'shy') x += Math.sin(t / 60) * .9;
+  if (PZ === 'coffee') { const sp = sipAt(t); rot -= sp * .05; y -= sp * 2; }
   if (S.poke > .05) { sx += S.poke * .12; sy -= S.poke * .12; }
   if (S.mood === 'curious' && !a) rot += .08;
   if (S.walking) { y -= Math.abs(Math.sin(t / 95)) * 6; rot += S.walking * .09 + Math.sin(t / 95) * .05; }
@@ -65,13 +71,19 @@ function draw(){
   cx.fillStyle = '#0005'; cx.beginPath(); cx.ellipse(HX, 222, 52 - (HY - y) * .4, 7, 0, 0, 7); cx.fill();
   cx.save(); cx.translate(x, y); cx.rotate(rot); cx.scale(sx, sy);
   window.PET?.drawBack(cx, t, R);
+  const cup2 = PZ === 'coffee' && ART.ready() && poseImg(POSE.imgs, 'coffee2-cup', 'poses/coffee2-cup.png');   // new coffee: her real buddy (face, hat, headset colour) holding the cup
+  if (ART.ready() && PZ && !cup2 && drawPose(PZ)) { /* a hand-painted pose: sleeping on a pillow, shy, coffee, waving */ }
+  else {
   if (ART.ready()) { drawArt(t); drawRealFace(t); drawFaceAcc(t); }       // the 3D-rendered buddy, with live eyes and mouth
   else { drawAntenna(t); drawHead(); drawFace(t); drawHeadset(t); }   // simple drawing until the artwork loads
   drawLit(lx => window.PET?.drawFront(lx, t, R));          // outfits get light, shading and a soft shadow
+  if (cup2) drawCup2(cup2, t);
+  }
   cx.restore();
   window.PET?.drawProps(cx, t, x, y, R);
   window.SCENES?.drawOnBuddy(cx, t, x, y, R);
-  if (S.hand > .02) drawHand(x, y, t);
+  window.WEATHER?.draw(cx, t, x, y, R);
+  if (S.hand > .02 && !PZ) drawHand(x, y, t);
   if (S.walking) drawWalkHand(x, y, t);
   drawFX(t);
   if (S.asleep && Math.random() < .012) floaty(Math.random() < .5 ? 'z' : 'Z', HX + 52, HY - 48);
@@ -174,6 +186,7 @@ function costumeImg(id){
 }
 // her headset colour (pink, mint…) also applies to costume art: each costume carries a mask of where its headset is
 const TINT = { masks: {}, cache: {} };
+const FLOORK = .52, bandFloor = () => { const m = /^#?([0-9a-f]{6})$/i.exec(C.band || ''); if (!m) return '#000'; const n = parseInt(m[1], 16); return `rgb(${[n >> 16, n >> 8 & 255, n & 255].map(v => Math.round(v * FLOORK)).join(',')})`; };
 function costumeTinted(id, im){
   const spec = COSTUME.specs[id]; if (!spec?.hsMask || C.band === CLASSIC_BAND) return im;
   let mk = TINT.masks[id]; if (!mk) { mk = TINT.masks[id] = new Image(); if (spec.hsMaskUrl) mk.src = spec.hsMaskUrl; else (B.art ? B.art(spec.hsMask) : Promise.resolve(null)).then(u => { mk.src = u || spec.hsMask; }).catch(() => { mk.src = spec.hsMask; }); }
@@ -183,8 +196,8 @@ function costumeTinted(id, im){
   const l = document.createElement('canvas'); l.width = l.height = N; const q = l.getContext('2d');
   q.drawImage(im, 0, 0, N, N); q.globalCompositeOperation = 'destination-in'; q.drawImage(mk, 0, 0, N, N);
   q.globalCompositeOperation = 'color'; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
-  q.globalCompositeOperation = 'screen'; q.globalAlpha = .38; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
-  q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mk, 0, 0, N, N); g.drawImage(l, 0, 0);
+  q.globalCompositeOperation = 'screen'; q.globalAlpha = .38; q.fillStyle = C.band; q.fillRect(0, 0, N, N); q.globalCompositeOperation = 'lighten'; q.globalAlpha = .85; q.fillStyle = bandFloor(); q.fillRect(0, 0, N, N); q.fillStyle = C.band;   // no near-black strips: on a dark desktop they made one band look like two
+  q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mk, 0, 0, N, N); q.drawImage(im, 0, 0, N, N); g.drawImage(l, 0, 0);
   return (TINT.cache[key] = c);
 }
 function wearCostume(id){                                           // move eyes, mouth, mic and antenna glow to the costume's face
@@ -228,23 +241,108 @@ function bodyPart(body, which){                                     // the heads
   g.drawImage(body, 0, 0, 896, 896); g.globalCompositeOperation = 'destination-in'; g.drawImage(mk, 0, 0, 896, 896);
   return (LAYER.cut[key] = c);
 }
-const isUnder = l => l.slot !== 'head' && l.slot !== 'halo';       // glasses, bow ties: under the headset; hats: over the headband
+const isUnder = l => !l.top && l.slot !== 'head' && l.slot !== 'halo';       // glasses, bow ties: under the headset; hats: over the headband
+// ---------- poses: her hand-painted pictures (sleep on a pillow, shy hands, coffee, wave + wink), fitted to the shared body ----------
+const POSE = { imgs: {}, masks: {}, cut: {}, until: 0, name: null };
+const poseImg = (store, key, file) => artImg(store, key, file);
+function poseNow(t){
+  const worn = window.PRESENT_WEAR ? (window.PRESENT_WEAR.costume || 'base') : (window.PET?.costume?.() || 'base');
+  if (worn !== 'base' || COSTUME.tryOn) return null;                // full costumes keep their own look
+  if (S.asleep) return 'sleep';
+  if (POSE.name && now() < POSE.until) { if (POSE.name === 'shy' && S.talking) { POSE.name = null; return null; } return POSE.name; }
+  POSE.name = null;
+  // working quietly next to her. Not while music plays (it bops to the beat), and only after a calm few seconds, so it never flickers in and out
+  const calm = S.focusIdle && !S.talking && !S.thinking && !window.PET?.musicPlaying?.() && !SHORT_MOODS.has(S.mood) && !keepOpen();
+  if (!calm || t < S.actionT) POSE.calmAt = 0; else if (!POSE.calmAt) POSE.calmAt = t;
+  if (calm && POSE.calmAt && t - POSE.calmAt > 2500) return 'coffee';
+  return null;
+}
+function keepOpen(){ try { return typeof bubble !== 'undefined' && bubble.classList?.contains('show'); } catch { return false; } }
+function setPose(name, ms){ POSE.name = name; POSE.until = now() + ms; }
+// ---------- kisses: a shy blown kiss (quiet), and the BIG one that squishes against the whole screen ----------
+function kissSound(vol = .1){ try { ac ||= new AudioContext(); const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine';
+    o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(2300, t + .09); o.frequency.exponentialRampToValueAtTime(900, t + .16);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .2); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + .22); } catch (_) {} }
+function blowKiss(){ if (S.asleep) { B.wakeMe?.(); S.asleep = false; S.slipT = 0; undim(); }
+  setMood('shy', 3000); act('kiss'); speak(pick(['Mwah.', 'Mwah. Don\'t tell anyone.', 'Okay, just a little one. Mwah.']), 'shy', { important: true, soft: true }); window.PET?._bump?.(); }
+function bigKiss(){ if (S.asleep) { B.wakeMe?.(); S.asleep = false; S.slipT = 0; undim(); }
+  setMood('lovestruck', 4000); act('jump'); burst(['💖', '💋', '💗'], 14); B.bigKiss?.(); }
+const pick = a => a[Math.floor(Math.random() * a.length)];
+// coffee: the cup + hands lift to the mouth every few seconds, steam curls up between sips
+const sipAt = t => { const c = (t % 5600) / 5600; if (c < .58 || c > .9) return 0; const q = (c - .58) / .32; return Math.sin(Math.min(1, q * 1.6) * Math.PI / 2) * (q > .7 ? 1 - (q - .7) / .3 : 1); };
+// the cup and both hands as one picture (from her green-mannequin design), drawn over the normal buddy; it lifts and tips for a sip
+function drawCup2(cup, t){
+  const k = 800 / 512 * AK, X = -372 * AK - 192 * k, Y = -398 * AK - 192 * k, W = 896 * k, P = (px, py) => [X + px * k, Y + py * k];
+  const sp = sipAt(t), [pcx, pcy] = P(405, 560);
+  cx.save(); cx.translate(pcx - sp * 4 * k, pcy - sp * 16 * k); cx.rotate(-sp * .12); cx.translate(-pcx, -pcy); cx.drawImage(cup, X, Y, W, W);
+  const [sx, sy] = P(405, 478), fade = 1 - Math.min(1, sp * 2.2);
+  if (fade > .02) { cx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) { const ph = ((t / 2200) + i / 3) % 1, h = 52 * k * ph, a = Math.sin(ph * Math.PI) * .6 * fade, bx = sx + (i - 1) * 10 * k, by = sy - 4 * k - h * .2;
+      cx.strokeStyle = `rgba(255,255,255,${a})`; cx.lineWidth = (7 - ph * 4) * k; cx.filter = 'blur(1px)';
+      cx.beginPath(); cx.moveTo(bx, by);
+      cx.bezierCurveTo(bx + Math.sin(t / 420 + i) * 7 * k, by - h * .35, bx - Math.sin(t / 520 + i * 2) * 7 * k, by - h * .7, bx + Math.sin(t / 380 + i) * 5 * k, by - h); cx.stroke(); }
+    cx.filter = 'none'; }
+  cx.restore();
+}
+function drawCoffee(t){
+  const body = poseImg(POSE.imgs, 'coffee-body', 'poses/coffee-body.png'), cup = poseImg(POSE.imgs, 'coffee-cup', 'poses/coffee-cup.png'), mic = poseImg(POSE.imgs, 'coffee-mic', 'poses/coffee-mic.png');
+  if (!body || !cup || !mic) return false;
+  const k = 800 / 512 * AK, X = -372 * AK - 192 * k, Y = -398 * AK - 192 * k, W = 896 * k, P = (px, py) => [X + px * k, Y + py * k];
+  cx.drawImage(tintedPose('coffee-body', body, 'coffee'), X, Y, W, W);
+  for (const id of (window.PET?.layers?.() || [])) { const l = LAYER.specs[id], li = l && l.slot !== 'neck' && layerImg(id); if (li) cx.drawImage(li, X, Y, W, W); }   // she keeps her hat and glasses on while sipping
+  const sp = sipAt(t), [pcx, pcy] = P(360, 600);
+  cx.save(); cx.translate(pcx + sp * 3 * k, pcy - sp * 12 * k); cx.rotate(-sp * .17); cx.translate(-pcx, -pcy); cx.drawImage(cup, X, Y, W, W);
+  // steam: three soft wisps rising from the coffee, fading while she sips
+  const [sx, sy] = P(352, 552), fade = 1 - Math.min(1, sp * 2.2);
+  if (fade > .02) { cx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) { const ph = ((t / 2200) + i / 3) % 1, h = 46 * k * ph, a = Math.sin(ph * Math.PI) * .6 * fade, bx = sx + (i - 1) * 9 * k, by = sy - 4 * k - h * .2;
+      cx.strokeStyle = `rgba(255,255,255,${a})`; cx.lineWidth = (7 - ph * 4) * k; cx.filter = 'blur(1px)';
+      cx.beginPath(); cx.moveTo(bx, by);
+      cx.bezierCurveTo(bx + Math.sin(t / 420 + i) * 7 * k, by - h * .35, bx - Math.sin(t / 520 + i * 2) * 7 * k, by - h * .7, bx + Math.sin(t / 380 + i) * 5 * k, by - h); cx.stroke(); }
+    cx.filter = 'none'; }
+  cx.restore();
+  cx.drawImage(tintedPose('coffee-mic', mic, 'coffee'), X, Y, W, W); return true;
+}
+function tintedPose(key, im, maskName){
+  const mk = C.band !== CLASSIC_BAND && poseImg(POSE.masks, maskName, `poses/${maskName}-hs.png`); if (!mk) return im;
+  const ck = key + '|' + C.band; return POSE.cut[ck] || (POSE.cut[ck] = (() => {
+    const N = 896, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); g.drawImage(im, 0, 0, N, N);
+    const l = document.createElement('canvas'); l.width = l.height = N; const q = l.getContext('2d');
+    q.drawImage(im, 0, 0, N, N); q.globalCompositeOperation = 'destination-in'; q.drawImage(mk, 0, 0, N, N);
+    q.globalCompositeOperation = 'color'; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
+    q.globalCompositeOperation = 'screen'; q.globalAlpha = .38; q.fillRect(0, 0, N, N); q.globalCompositeOperation = 'lighten'; q.globalAlpha = .85; q.fillStyle = bandFloor(); q.fillRect(0, 0, N, N); q.fillStyle = C.band;
+    q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mk, 0, 0, N, N); q.drawImage(im, 0, 0, N, N); g.drawImage(l, 0, 0); return c; })());
+}
+function drawPose(name){
+  if (name === 'coffee' && drawCoffee(now())) return true;
+  const im = poseImg(POSE.imgs, name, `poses/${name}.png`); if (!im) return false;
+  let pic = im; const mk = C.band !== CLASSIC_BAND && poseImg(POSE.masks, name, `poses/${name}-hs.png`);
+  if (mk) { const key = name + '|' + C.band; pic = POSE.cut[key] || (POSE.cut[key] = (() => {
+      const N = 896, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); g.drawImage(im, 0, 0, N, N);
+      const l = document.createElement('canvas'); l.width = l.height = N; const q = l.getContext('2d');
+      q.drawImage(im, 0, 0, N, N); q.globalCompositeOperation = 'destination-in'; q.drawImage(mk, 0, 0, N, N);
+      q.globalCompositeOperation = 'color'; q.fillStyle = C.band; q.fillRect(0, 0, N, N);
+      q.globalCompositeOperation = 'screen'; q.globalAlpha = .38; q.fillRect(0, 0, N, N); q.globalCompositeOperation = 'lighten'; q.globalAlpha = .85; q.fillStyle = bandFloor(); q.fillRect(0, 0, N, N); q.fillStyle = C.band;
+      q.globalCompositeOperation = 'destination-in'; q.globalAlpha = 1; q.drawImage(mk, 0, 0, N, N); q.drawImage(im, 0, 0, N, N); g.drawImage(l, 0, 0); return c; })()); }
+  const k = 800 / 512 * AK; cx.drawImage(pic, -372 * AK - 192 * k, -398 * AK - 192 * k, 896 * k, 896 * k); return true;
+}
 function drawArt(t){
   const tr = COSTUME.tryOn && now() < COSTUME.tryOn.until ? COSTUME.tryOn.id : null; if (COSTUME.tryOn && !tr) COSTUME.tryOn = null;
   const trL = tr && COSTUME.specs[tr]?.layerTry;                    // trying on a new layer from the studio
-  const cid = trL ? 'base' : tr || window.PET?.costume?.() || null; if (cid !== COSTUME.on) wearCostume(cid);
+  const ov = window.PRESENT_WEAR;                                   // the presentation's wardrobe show
+  const cid = ov ? (ov.costume && COSTUME.specs[ov.costume] ? ov.costume : (COSTUME.specs.base ? 'base' : null)) : trL ? 'base' : tr || window.PET?.costume?.() || null; if (cid !== COSTUME.on) wearCostume(cid);
   const cim = cid && costumeImg(cid);
   if (cim) {
     const k = 800 / 512 * AK, X = -372 * AK - 192 * k, Y = -398 * AK - 192 * k, W = 896 * k, body = costumeTinted(cid, cim);
     cx.drawImage(body, X, Y, W, W);
     if (cid === 'base') {
-      const ids = trL ? [trL] : (window.PET?.layers?.() || []), ls = ids.map(id => LAYER.specs[id]).filter(Boolean);
+      const ids = ov ? (ov.layers || []) : trL ? [trL] : (window.PET?.layers?.() || []), ls = ids.map(id => LAYER.specs[id]).filter(Boolean);
       FACE.hideEyes = !!COSTUME.specs.base?.hideEyes || ls.some(l => l.hideEyes);
       const put = l => { const im = layerImg(l.id); if (im) cx.drawImage(im, X, Y, W, W); };
       ls.filter(isUnder).forEach(put);
       if (ls.length) { const f = bodyPart(body, 'front'); if (f) cx.drawImage(f, X, Y, W, W); }
       const over = ls.filter(l => !isUnder(l)); over.forEach(put);
-      if (over.length) { const c2 = bodyPart(body, 'cups'); if (c2) cx.drawImage(c2, X, Y, W, W); }
+      if (over.some(l => !l.top)) { const c2 = bodyPart(body, 'cups'); if (c2) cx.drawImage(c2, X, Y, W, W); }
     }
     drawGlows(t); return;
   }
@@ -312,6 +410,7 @@ const SPECIAL_EXPR = { starstruck: 'beaming', lovestruck: 'beaming', pout: 'worr
 const SHORT_MOODS = new Set(['shy', 'giggle', 'hide', 'teary', 'beaming', ...Object.keys(SPECIAL_EXPR)]);
 function setMood(m, ms = 4500){
   if (!m) return; if (SPECIAL_EXPR[m] && !window.PET?.hasExpression?.(m)) m = SPECIAL_EXPR[m];   // locked → its everyday cousin
+  if (m === 'shy' || m === 'hide' || m === 'peekaboo') setPose('shy', 2600);                 // hands over the eyes
   S.mood = m; S.moodUntil = SHORT_MOODS.has(m) ? now() + ms : 0; S.moodT0 = now();
 }
 const skinTone = () => { if (COSTUME.on) return COSTUME.specs[COSTUME.on]?.tone || '#2480ed'; const s = window.PET?.skin?.(); return s ? (SKIN_COLORS[s.base] || s.base || '#2f6ff0') : '#2f6ff0'; };
@@ -641,21 +740,23 @@ let audio = null, ac = null, an = null, data = null;
 // welcome back, evolution day). Everything else (pet chatter, game lines, status) is a bubble only. No robot voice.
 // medium length out loud: whole sentences up to ~260 characters; the full answer stays in the bubble
 function spokenPart(text){
-  const t = String(text || '').trim(); if (t.length <= 300) return t;
+  const t = String(text || '').trim(); const sents = t.match(/[^.!?…]+[.!?…]+[\s"”')]*|[^.!?…]+$/g) || [t];
+  if (sents.length > 2 && t.length > 180) return sents.slice(0, 2).join('').trim();   // punchy: the voice reads the first 2 sentences; the bubble keeps it all
+  if (t.length <= 300) return t;
   const parts = t.match(/[^.!?…]+[.!?…]+[\s"”')]*|[^.!?…]+$/g) || [t]; let out = '';
   for (const p of parts) { if (out && (out + p).length > 260) break; out += p; }
   return out.trim() || t.slice(0, 260);
 }
-async function speak(text, mood, { silent = false, answer = false, important = false, kind = '' } = {}){
+async function speak(text, mood, { silent = false, answer = false, important = false, kind = '', soft = false } = {}){
   const voiced = !silent && text && !INFO.quiet && !INFO.voiceOff && !window.PET?.muted() && (answer || important);
   if (voiced) duck();
   stopSpeaking();
   if (!voiced) { if (!silent && text) setTimeout(afterSpeaking, Math.min(6000, 1500 + text.length * 45)); return; }
-  if ((kind === 'meeting' || kind === 'reminder') && window.ANN) await ANN.chime(ANN.cfg.chime === 'none' ? 'dingdong' : ANN.cfg.chime, 'open', .2);   // a little ding first
+  if ((kind === 'meeting' || kind === 'reminder') && window.ANN) await ANN.chime(ANN.cfg.chime === 'none' ? 'dingdong' : ANN.cfg.chime, 'open', soft ? .07 : .2);   // a little ding first
   const bytes = await B.tts(answer ? spokenPart(text) : text, mood).catch(() => null);
   if (bytes && bytes.byteLength){
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
-    audio = new Audio(url);
+    audio = new Audio(url); if (soft) audio.volume = .35;                         // soft spoken while she's focused
     try { ac ||= new AudioContext(); const src = ac.createMediaElementSource(audio); an = ac.createAnalyser(); an.fftSize = 512; data = new Uint8Array(an.fftSize); src.connect(an); an.connect(ac.destination); } catch (_) { an = null; }
     S.talking = true; audio.onended = audio.onerror = () => { S.talking = false; S.mouth = 0; URL.revokeObjectURL(url); afterSpeaking(); };
     audio.play().catch(() => { S.talking = false; });
@@ -695,6 +796,7 @@ function say({ text, mood, action, silent, interim, welcome, answer, choices, pr
   setTimeout(() => { if (!S.talking && S.mood !== 'sleepy') S.mood = 'happy'; }, 9000);
 }
 async function askMind(text, { spoken = false } = {}){
+  if (window.PRESENT_DEAF) return;                                 // presenting: nothing she or the audience says is a command
   if (S.asleep) { B.wakeMe?.(); undim(); S.asleep = false; S.slipT = 0; }
   if (!spoken) { followups = 0; convo = false; }
   if (window.PET && await PET.local(text, { spoken })) return;
@@ -728,6 +830,26 @@ function chipFlash(t){ chip.textContent = t; chip.classList.add('show'); setTime
 B.on.info(i => { INFO = i; window.ANN?.set(i.announce); if (i.handsfree !== undefined && i.handsfree !== HF.on) setHandsFree(i.handsfree); });
 B.on.announce?.(c => { INFO.announce = c; window.ANN?.set(c); });
 B.on.say(say);
+// ---------- presentation: speak each line with lip-sync, tell main when it's done ----------
+async function presentSpeak(text, mood){
+  stopSpeaking(); duck();
+  const bytes = (INFO.quiet || INFO.voiceOff) ? null : await B.tts(text, mood).catch(() => null);
+  if (!bytes || !bytes.byteLength) { show(esc(text), { ms: Math.min(9000, 1500 + text.length * 60) }); return new Promise(r => setTimeout(r, Math.min(9000, 1200 + text.length * 55))); }
+  return new Promise(res => { const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' })); audio = new Audio(url);
+    try { ac ||= new AudioContext(); const src = ac.createMediaElementSource(audio); an = ac.createAnalyser(); an.fftSize = 512; data = new Uint8Array(an.fftSize); src.connect(an); an.connect(ac.destination); } catch (_) { an = null; }
+    S.talking = true; audio.onended = audio.onerror = () => { S.talking = false; S.mouth = 0; URL.revokeObjectURL(url); res(); };
+    audio.play().catch(() => { S.talking = false; res(); }); });
+}
+B.on?.presentLine?.(async L => {
+  if (S.asleep) { S.asleep = false; S.slipT = 0; undim(); }
+  if (L.mood) setMood(L.mood, 6000); if (L.action) act(L.action, 1100);
+  if (!L.text) return; S.busyUntil = now() + 8000;
+  await presentSpeak(L.text, L.mood); if (L.id) B.presentDone?.(L.id);
+});
+B.on?.presentWear?.(w => { window.PRESENT_WEAR = w?.clear ? undefined : (w || { layers: [] }); });
+B.on?.presentStop?.(() => stopSpeaking());
+B.on?.kiss?.(k => k === 'big' ? bigKiss() : blowKiss());
+B.on?.presentDeaf?.(v => { window.PRESENT_DEAF = !!v; });
 B.on.cursor(({ x, y }) => { if (!S.asleep) S.lookT = { x: x / 500, y: y / 400 }; });
 B.on.thinking(() => { S.thinking = true; });
 B.on.thinkingDone?.(() => { if (pending === 0) S.thinking = false; });
@@ -738,17 +860,26 @@ B.on.fixed(({ changes, mode }) => { S.thinking = false; sticky = false;
   if (!changes) { S.mood = 'proud'; act('nod'); typewrite('Looks perfect already! 👌', '<span class="tag fix">✏️ checked</span><br>', 3500); return; }
   S.mood = 'proud'; act('cheer'); burst(['✨', '✏️'], 10);
   typewrite(mode === 'improve' ? 'Polished and pasted back! ✨' : `Fixed ${changes} ${changes === 1 ? 'thing' : 'things'} and pasted it back!`, '<span class="tag fix">✏️ done</span><br>', 4000); });
+let alertSeq = 0;
 B.on.alert(al => {
-  undim(); S.asleep = false; S.slipT = 0; S.ring = 1; S.mood = al.mood || 'excited'; act('jump'); burst([al.kind === 'meeting' ? '🔔' : '⏰'], 6);
+  const soft = !!al.soft, seq = ++alertSeq; ALERT.open = seq;
+  undim(); S.asleep = false; S.slipT = 0;
+  if (soft) { S.mood = 'calm'; act('nod'); }                                  // she's focused: no jumping, no confetti
+  else { S.ring = 1; S.mood = al.mood || 'excited'; act('jump'); burst([al.kind === 'meeting' ? '🔔' : '⏰'], 6); }
   const tag = al.kind === 'meeting' ? '<span class="tag meet">📅 meeting</span>' : '<span class="tag rem">⏰ reminder</span>';
   const btns = al.kind === 'meeting'
     ? (al.join ? `<button data-join="${esc(al.join)}">🎥 Join</button>` : al.link ? `<button data-join="${esc(al.link)}" class="alt">Open</button>` : '') + '<button class="alt" data-ok>Got it</button>'
     : `<button data-ok>✅ Done</button><button class="alt" data-snooze="${esc(al.id)}">😴 10 min</button>`;
   const hfBtn = al.kind === 'meeting' && al.startingNow && HF.on ? `<div class="btns"><button data-hf="meeting" data-until="${al.endsAt || ''}">🔇 Hands-free off till it ends</button></div>` : '';
   if (hfBtn) HF.asked.meeting = now();
-  show(`${tag}<br><b>${esc(al.text)}</b><div class="btns">${btns}</div>${hfBtn}`, { stick: true });
-  speak(al.say, S.mood, { kind: al.kind, important: true });
+  show(`${tag}<br><b>${esc(al.text)}</b>${al.repeat ? ` <span class="tag rem">🔁 ${esc(al.repeat)}</span>` : ''}<div class="btns">${btns}</div>${hfBtn}`, { stick: true });
+  if (!al.mute) speak(al.say, S.mood, { kind: al.kind, important: true, soft });
+  setTimeout(() => { if (al.mute || ALERT.open !== seq || !bubble.querySelector('[data-ok]')) return;        // no answer after 2 minutes: once more
+    S.ring = soft ? 0 : .6; act(soft ? 'nod' : 'wave'); speak((soft ? 'Psst, ' : 'Hey, ') + 'just checking: ' + al.text + '?', S.mood, { kind: al.kind, important: true, soft }); }, 120000);
 });
+const ALERT = { open: 0 };
+B.on?.focusMode?.(on => { S.focusIdle = !!on; });
+B.on?.reminderSet?.(({ note }) => { setTimeout(() => { if (!bubble.classList.contains('show')) show(esc(note), { ms: 4500 }); else bubble.insertAdjacentHTML('beforeend', `<div class="setnote" style="margin-top:6px;font-size:12px;opacity:.85">${esc(note)}</div>`); }, 400); });
 B.on.confirm(({ id, question }) => {
   undim(); S.asleep = false; S.slipT = 0; S.mood = 'curious'; act('think');
   show(`<span class="tag q">🤔 quick check</span><br>${esc(question)}<div class="btns"><button data-yes="${id}">👍 Yes</button><button class="alt" data-no="${id}">Nope</button></div>`, { stick: true });
@@ -762,7 +893,7 @@ B.on.lateAnswer?.(r => { if (S.asleep) { B.wakeMe?.(); undim(); } S.asleep = fal
 B.on.help(() => show(`<span class="tag q">⌨️ hotkeys</span><br>🎤 click my orange mic, <b>Ctrl+Alt+M</b> or <b>Ctrl+Alt+Space</b> talk<br><b>Ctrl+Alt+H</b> hands-free ("Hey ${esc(INFO.name || 'Buddy')}") · <b>Ctrl+Alt+T</b> type<br><b>Ctrl+Alt+F</b> fix selected text<br><b>Ctrl+Alt+I</b> improve selected text<br><b>Ctrl+Alt+Q</b> quiet · <b>Ctrl+Alt+P</b> off the record<br><b>Ctrl+Alt+B</b> hide/show<br>Drag me around · double-click to type · right-click for the menu · drop a file on me to save it to Drive`, { ms: 15000 }));
 
 bubble.addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
+  const b = e.target.closest('button'); if (!b) return; if (b.hasAttribute('data-ok') || b.dataset.snooze || b.dataset.join) ALERT.open = 0;
   if (b.dataset.hf) { sticky = false; hide(); const v = b.dataset.hf;
     if (v === 'keep') { HF.keepUntil = now() + 10 * 60000; hfResume('👂 listening again'); return; }
     hfOff();                                                                   // off / hour / meeting
@@ -797,7 +928,8 @@ askIn.addEventListener('keydown', e => {
 // 2) follow-up: after it answers a spoken question it listens a few seconds for your reply (just keep talking)
 // 3) hands-free (menu / Ctrl+Alt+H): it hears "Hey <name>" or "Hey Buddy" and answers, no keys needed
 let rec = null, stream = null, chunks = [], vad = null, stopTimer = null, discard = false, lastSpokeEnd = 0, followupNow = false, followups = 0;
-const FOLLOWUP_WAIT = 6000;
+const FOLLOWUP_WAIT = 5000;          // after my answer I keep listening this long for her next sentence
+const uiLog = m => { try { B.uiLog?.(m); } catch (_) {} };
 async function micStream(){
   if (stream && stream.getAudioTracks().some(t => t.readyState === 'live')) return stream;
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -813,20 +945,26 @@ function muteForMic(){ if (!window.PET?.musicPlaying?.()) return false; clearTim
 function unduckSoon(ms = 1200){ if (!ducked) return; clearTimeout(unduckT);
   unduckT = setTimeout(() => { if (S.listening || S.talking || S.thinking || pending > 0) return unduckSoon(800); ducked = false; B.music?.({ op: 'unduck' }); }, ms); }
 async function startListening({ followup = false } = {}){
-  if (S.listening || S.thinking) { duck(); if (!S.listening) unduckSoon(); return; }
+  if (S.listening || S.thinking || micStarting) { duck(); if (!S.listening) unduckSoon(); return; }
+  micStarting = true; setTimeout(() => { micStarting = false; }, 4000);
   const hadMusic = muteForMic();
   stopSpeaking(); if (!followup) forceHide();
   let st; try { st = await micStream(); }
-  catch (e) { unduckSoon(300); say({ text: 'Hmm, I can\'t reach the microphone. Check Windows Settings → Privacy → Microphone.', mood: 'worried', silent: true }); return; }
-  S.listening = true; S.mood = 'curious'; chunks = []; discard = false; followupNow = followup;
-  show(followup ? '<span class="tag q">🎧 still listening</span><br>Your turn! <span class="dots"><span>.</span><span>.</span><span>.</span></span>'
+  catch (e) { micStarting = false; unduckSoon(300); say({ text: 'Hmm, I can\'t reach the microphone. Check Windows Settings → Privacy → Microphone.', mood: 'worried', silent: true }); return; }
+  micStarting = false; const myChunks = []; try { if (rec && rec.state !== 'inactive') { rec._dead = true; rec.stop(); } } catch (_) {}
+  S.listening = true; S.mood = 'curious'; chunks = myChunks; discard = false; followupNow = followup; listenT0 = now();
+  if (followup && bubble.classList.contains('show')) { sticky = true; clearTimeout(hideT); bubble.querySelector('.yourturn')?.remove();
+    bubble.insertAdjacentHTML('beforeend', '<div class="yourturn" style="margin-top:6px;padding-top:6px;border-top:1.5px dashed #1d224033;font-weight:700">🎧 Your turn, I\'m listening <span class="dots"><span>.</span><span>.</span><span>.</span></span></div>'); }
+  else show(followup ? '<span class="tag q">🎧 listening</span><br>Your turn! <span class="dots"><span>.</span><span>.</span><span>.</span></span>'
                 : '<span class="tag q">🎧 listening</span><br>Go ahead, I\'m all ears! <span class="dots"><span>.</span><span>.</span><span>.</span></span>', { stick: true });
   rec = new MediaRecorder(st, { mimeType: 'audio/webm' });
-  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const myRec = rec;
+  rec.ondataavailable = e => e.data.size && myChunks.push(e.data);          // each recording keeps its own pieces
   rec.onstop = async () => {
-    S.listening = false; S.level = 0; clearInterval(vad); clearTimeout(stopTimer); releaseMic(); if (muted) duck(); unduckSoon(2500);
-    const blob = new Blob(chunks, { type: 'audio/webm' });
-    if (discard || blob.size < 2500) { sticky = false; hide(); return; }
+    if (myRec._dead || sess !== listenSession) return;                      // an older recording that was replaced: never touch the new one or the mic
+    S.listening = false; S.level = 0; bubble.querySelector('.yourturn')?.remove(); clearInterval(vad); clearTimeout(stopTimer); releaseMic(); if (muted) duck(); unduckSoon(2500);
+    const blob = new Blob(myChunks, { type: 'audio/webm' });
+    if (discard || blob.size < 2500 || now() - recAt < 700) { sticky = false; hide(); return; }   // too short to be speech: don't send it
     show('<span class="tag q">🎧 got it</span><br><span class="dots"><span>.</span><span>.</span><span>.</span></span>', { stick: true });
     const r = await B.stt(new Uint8Array(await blob.arrayBuffer()));
     if (r?.error) { sticky = false; convo = false; return say({ text: r.error, mood: 'confused', silent: true }); }
@@ -835,24 +973,43 @@ async function startListening({ followup = false } = {}){
     askMind(r.text, { spoken: true });
   };
   if (hadMusic) await new Promise(r => setTimeout(r, 180));            // let the music fade out first
+  const sess = ++listenSession, recAt = now(); rec._sess = sess; rec._at = recAt;
   rec.start(250);
   const ctx = new AudioContext(), src = ctx.createMediaStreamSource(st), a = ctx.createAnalyser(); a.fftSize = 512; src.connect(a);
-  const buf = new Uint8Array(512), t0 = now(); let spoke = false, quietSince = now(), floor = 0, floorN = 0;
+  const buf = new Uint8Array(512), t0 = now(); let spoke = false, quietSince = now(), floor = 0, floorN = 0, peak = 0;
+  if (followup) uiLog('follow-up: listening for her next sentence (' + FOLLOWUP_WAIT / 1000 + ' s)');
   // the room's own background level (other apps, fans, a TV): "quiet" means quieter than you, not total silence
-  vad = setInterval(() => { a.getByteTimeDomainData(buf); let s = 0; for (const v of buf) s += (v - 128) ** 2; const lv = Math.min(1, Math.sqrt(s / 512) / 20); S.level = lv;
+  const myVad = vad = setInterval(() => { if (sess !== listenSession || !S.listening) { clearInterval(myVad); try { ctx.close(); } catch (_) {} return; }
+    a.getByteTimeDomainData(buf); let s = 0; for (const v of buf) s += (v - 128) ** 2; const lv = Math.min(1, Math.sqrt(s / 512) / 20); S.level = lv;
     if (now() - t0 < 350) { floor = (floor * floorN + lv) / ++floorN; return; }
-    const talkLv = Math.max(followup ? .28 : .18, Math.min(.4, floor * 1.8 + .06));
+    const talkLv = Math.max(.12, Math.min(.3, floor * 1.6 + .05)); if (lv > peak) peak = lv;   // her mic is quiet: a normal voice must count as talking   // follow-up used .28: a normal speaking voice often never reached it
     if (lv > talkLv) { spoke = true; quietSince = now(); }
     else if (spoke && now() - quietSince > (followup ? 1800 : 2200)) stopListening();   // you can pause to think
-    else if (!spoke && followup && now() - t0 > FOLLOWUP_WAIT) { discard = true; convo = false; stopListening(); }
-    if (!S.listening) { clearInterval(vad); ctx.close(); } }, 60);
-  stopTimer = setTimeout(stopListening, 25000);
+    else if (!spoke && now() - t0 > FOLLOWUP_WAIT) {                                   // 5 s of silence, after a press or after my answer: back to standby
+      if (peak > floor * 1.3 + .03) { uiLog('heard something quiet (peak ' + peak.toFixed(2) + ', room ' + floor.toFixed(2) + '), sending it'); stopListening(); }       // maybe she spoke softly: let the transcriber decide
+      else { uiLog((followup ? 'follow-up' : 'mic') + ': nothing heard in ' + FOLLOWUP_WAIT / 1000 + ' s (peak ' + peak.toFixed(2) + ', room ' + floor.toFixed(2) + '), back to standby'); discard = true; convo = false; stopListening(); } }
+    }, 60);
+  stopTimer = setTimeout(() => { if (sess === listenSession) stopListening(); }, 25000);
 }
 function stopListening(){ if (rec && rec.state !== 'inactive') rec.stop(); }
 function cancelListening(){ discard = true; convo = false; stopListening(); }
 let lastVoiceUse = -1e9, lastTouchUI = now();
 function micPressed(){ lastVoiceUse = now(); lastTouchUI = now();
-  if (S.listening) (followupNow ? cancelListening() : stopListening()); else { followups = 0; startListening(); } }
+  uiLog('mic pressed (' + (['listening', 'thinking', 'talking', 'asleep'].filter(k => S[k]).join(', ') || 'idle') + (followupNow && S.listening ? ', follow-up' : '') + ')');
+  if (S.listening && (!rec || rec.state === 'inactive')) { uiLog('mic: listening state was stuck, resetting'); S.listening = false; }   // a recorder that already stopped can't be stopped again: start fresh
+  // she pressed while I was still thinking: say so, and listen the moment my answer is out (before, the press was silently ignored)
+  if (S.thinking && !S.listening) { micQueued = true; S.poke = .5; say({ text: 'Hang on, still thinking about your last one. Then I\'m all ears!', mood: 'curious', silent: true }); return; }
+  // she pressed during the automatic "still listening" after my reply: she wants to talk, so start a normal listen instead of cancelling it
+  if (S.listening && followupNow) { cancelListening(); let n = 0; const go = () => { if (!S.listening || ++n > 20) { followups = 0; startListening(); } else setTimeout(go, 60); }; setTimeout(go, 60); return; }
+  if (S.listening) stopListening(); else { followups = 0; startListening(); } }
+let micQueued = false, listenT0 = 0, listenSession = 0, micStarting = false;
+// always-visible status chip under the buddy while the mic is open (the speech bubble can be busy with my answer)
+setInterval(() => { const el = document.getElementById('lis'); if (!el) return; const on = S.listening && !discard;
+  if (on) { const left = followupNow ? Math.max(0, Math.ceil((FOLLOWUP_WAIT - (now() - listenT0)) / 1000)) : 0;
+    el.lastChild.textContent = followupNow ? `Your turn… ${left}s` : (S.level > .12 ? 'Hearing you…' : 'Listening…'); }
+  el.classList.toggle('show', on); }, 150);
+let micIdle = 0;   // wait until my answer has been spoken (the voice can take a moment to start), then listen
+setInterval(() => { if (!micQueued) return; if (S.thinking || S.listening || S.talking || pending > 0) { micIdle = 0; return; } if ((micIdle += 250) >= 1500) { micQueued = false; micIdle = 0; followups = 0; startListening(); } }, 250);
 
 // follow-up: after a spoken question gets a spoken answer, listen again for a few seconds
 let convo = false;
@@ -860,8 +1017,8 @@ function afterSpeaking(){
   unduckSoon(1500);
   lastSpokeEnd = now();
   S.busyUntil = Math.max(now() + 1800, Math.min(S.busyUntil || 0, now() + 2500));
-  if (convo && !S.asleep && followups < 3) { followups++; setTimeout(() => { if (!S.talking && !S.listening && !S.thinking && convo) startListening({ followup: true }); }, 450); }
-  else convo = false;
+  if (convo && !S.asleep && followups < 6) { followups++; setTimeout(() => { if (!S.talking && !S.listening && !S.thinking && convo) startListening({ followup: true }); else uiLog('follow-up skipped (busy: ' + ['talking', 'listening', 'thinking'].filter(k => S[k]).join(', ') + ')'); }, 450); }
+  else { if (convo) uiLog('follow-up: stopping after ' + followups + ' rounds (asleep or limit)'); convo = false; }
 }
 
 // hands-free: always-on mic with a wake phrase. Only short clips that start after you speak are sent to be transcribed.
@@ -928,7 +1085,7 @@ async function setHandsFree(on, { quiet = false } = {}){
       loud = lv > .2 ? loud + 1 : 0;
       if (loud >= 2) { clipChunks = []; clip = new MediaRecorder(stream, { mimeType: 'audio/webm' }); clip.ondataavailable = e => e.data.size && clipChunks.push(e.data);
         clip.onstop = async () => { const c = clip; clip = null; const dur = now() - startT; const blob = new Blob(clipChunks, { type: 'audio/webm' });
-          if (c.discard || dur < 700 || blob.size < 3000 || S.listening || S.thinking) return;   // long sounds (music, chatter) are never sent
+          if (c.discard || dur < 700 || blob.size < 3000 || S.listening || S.thinking || window.PRESENT_DEAF) return;   // long sounds (music, chatter) are never sent
           HF.sent = HF.sent.filter(x => now() - x < 600000); HF.sent.push(now()); if (HF.sent.length > 15 && now() > HF.keepUntil) hfPause('many');
           const r = await B.stt(new Uint8Array(await blob.arrayBuffer())); const text = (r?.text || '').trim(); if (!text) return;
           const m = text.match(wakeRe()); if (!m) return;                       // not for me: ignore quietly
@@ -946,12 +1103,12 @@ async function setHandsFree(on, { quiet = false } = {}){
 }
 
 // ---------- mouse: hover, drag, poke, menu, drop ----------
-const TOP = () => cv.getBoundingClientRect().top;      // canvas sits at the bottom of the window
+const TOP = () => cv.getBoundingClientRect().top + HEADROOM;      // canvas sits at the bottom of the window
 const overHead = (x, y) => { y -= TOP(); return (x - HX) ** 2 + (y - HY) ** 2 < (R + 22) ** 2 || (x > HX + 20 && x < HX + 125 && y > 20 && y < 110); };
 let hovering = false;
 addEventListener('mousemove', e => {
   const onBox = window.PET?.boxHit?.(e.clientX, e.clientY - TOP()); document.body.style.cursor = onBox || overMic(e.clientX, e.clientY) ? 'pointer' : '';
-  const over = overHead(e.clientX, e.clientY) || onBox || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
+  const over = !!drag || overHead(e.clientX, e.clientY) || onBox || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
   if (over !== hovering) { hovering = over; B.hover(over); }
 });
 const hit = (el, e) => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
@@ -960,20 +1117,23 @@ addEventListener('mousedown', e => { if (e.button === 0 && window.PET?.boxHit?.(
   if (e.button !== 0 || !(overHead(e.clientX, e.clientY) || overMic(e.clientX, e.clientY))) return; lastTouchUI = now(); drag = { x: e.screenX, y: e.screenY, moved: 0, hist: [], turns: 0, lastDir: null }; });
 addEventListener('mousemove', e => { if (!drag) { window.PET?.hoverMove(e, overHead(e.clientX, e.clientY) && !overMic(e.clientX, e.clientY)); return; }   // the mic is a button, not a tickle spot
   const dx = e.screenX - drag.x, dy = e.screenY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy);
-  if (drag.moved > 4) { B.drag(dx, dy); drag.x = e.screenX; drag.y = e.screenY;
+  if (drag.moved > 8) { (B.dragBeat || (() => B.drag(dx, dy)))(); drag.x = e.screenX; drag.y = e.screenY;
     drag.hist.push({ t: now(), x: e.screenX, y: e.screenY }); if (drag.hist.length > 8) drag.hist.shift();
     const dir = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 2 * Math.sign(dy); if (drag.lastDir !== null && dir !== drag.lastDir && Math.abs(dx) + Math.abs(dy) > 6) drag.turns++; drag.lastDir = dir;
     S.antV += (dx + dy) * .004; } });
 // the orange foam mic on the 3D body (FACE.mic is measured from the artwork); a generous oval so it's easy to hit
 const overMic = (x, y) => { y -= TOP(); const [mx, my] = FACE.mic; return ((x - HX - mx) / 26) ** 2 + ((y - HY - my) / 20) ** 2 < 1; };
 addEventListener('mouseup', e => {
-  if (drag && drag.moved <= 4) { if (overMic(e.clientX, e.clientY) && !S.asleep) micPressed(); else if (window.PET?.overHand(e.clientX, e.clientY - TOP())) PET.highFive(); else poke(); }
+  B.dragEnd?.();
+  if (drag && drag.moved > 8 && overMic(e.clientX, e.clientY)) uiLog('mic: press counted as a drag (moved ' + Math.round(drag.moved) + ' px)');
+  if (drag && drag.moved <= 8 && overMic(e.clientX, e.clientY) && S.asleep) uiLog('mic: pressed while napping, waking up first');
+  if (drag && drag.moved <= 8) { if (overMic(e.clientX, e.clientY) && !S.asleep) micPressed(); else if (window.PET?.overHand(e.clientX, e.clientY - TOP())) PET.highFive(); else poke(); }
   else if (drag) { const h = drag.hist, a = h[0], b = h[h.length - 1]; const dt = b && a ? (b.t - a.t) / 16 : 0;
     const vx = dt > 0 ? (b.x - a.x) / dt : 0, vy = dt > 0 ? (b.y - a.y) / dt : 0;
     if (drag.turns >= 6) window.PET?.dizzy();
     else if (Math.hypot(vx, vy) > 14 && b && now() - b.t < 90) { B.fling?.(vx, vy); window.PET?.flung(); } }
   drag = null; });
-addEventListener('dblclick', e => { if (overHead(e.clientX, e.clientY)) openAsk(); });
+addEventListener('dblclick', e => { if (overHead(e.clientX, e.clientY) && !overMic(e.clientX, e.clientY)) openAsk(); });   // two quick mic presses are not "type to me"
 addEventListener('contextmenu', e => { e.preventDefault(); if (overHead(e.clientX, e.clientY) || hit(bubble, e)) B.menu(window.PET?.menuState()); });
 addEventListener('wheel', e => { if (e.ctrlKey && overHead(e.clientX, e.clientY)) { e.preventDefault(); B.scaleBy?.(-e.deltaY); } }, { passive: false });
 function poke(){

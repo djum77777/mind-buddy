@@ -297,6 +297,8 @@ function stats(){
 // ---------- instant tricks (typed or spoken), before anything goes to your Mind ----------
 const W = (re) => new RegExp(`^(?:please |pls |can you |could you |ayo |coba |tolong )?(?:${re})(?: please| pls| dong| yuk| ya)?$`, 'i');
 const TRICKS = [
+  [W('(?:give (?:me )?)?(?:a |the |one )?(?:big|bigger|huge|giant|loud|real)(?:ger)? kiss|kiss the screen|cium (?:besar|gede)|muach|muah'), () => bigKiss()],
+  [W('(?:give (?:me )?)?(?:a |some |one )?(?:little |small |blow(?:n|ing)? )?kiss(?:es)?|blow (?:me )?a kiss|kiss me|cium(?: dong)?|sun dong'), () => blowKiss()],
   [W('dance|joget|goyang|do a dance|let\'?s dance|dance for me'), dance],
   [W('(?:do a )?(?:back)?flip|salto|jungkir balik'), () => { act('flip', 1100); sfx('whoosh'); setTimeout(() => show('Ta-da! 🤸', { ms: 2200 }), 900); bump({ fun: 4 }, 1); }],
   [W('spin|putar|muter'), () => { act('spin'); sfx('whoosh'); bump({ fun: 3 }, 1); }],

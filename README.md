@@ -208,5 +208,31 @@ Right-click → 🎨 Costume studio. Once a week, when only a few costumes are l
 ## Arcade 🕹️
 Say "let's play Bubble", "ayo main space duel" or "let's fight" and the buddy opens that game itself (PuppetMind is told it's already open). "Let's play a game" opens the one your Mind picks. During the match the buddy talks out loud: it reacts when it takes the lead or you pass it, when it's neck and neck and in the final seconds, with lines from your Mind mixed in.
 
+## Presentation 🎤 + Presentation studio
+Say "present yourself" (or right-click → 🎤 Present yourself): the buddy projects hologram slides, narrates them and runs live demos (radio, arcade, moves, wardrobe). → / click = next, ← back, Space pause, Esc ends. Words are in `lib/presentation.js`.
+Right-click → 🎤 **Presentation studio**: tick the new features worth showing (the app's own feature list plus your recent git commit messages), or describe one yourself, then press **🔄 Refresh my presentation**. A separate Mind (`SLIDES_MIND_ID`, e.g. showoff.mind) writes slides in Buddy's voice; the app checks them (no code, only known demos, moods and moves). Preview them, then **Use them** or **Skip**. Added slides appear before the privacy slide and can be removed any time.
+
+## Poses, focus mode and reminders ⏰
+- **Poses** (`renderer/poses/`, hand-painted, fitted to the shared body, headset colour applied): sleeping on a pillow while it naps, hands over its eyes when it's shy (compliments, teasing), a coffee sip while you focus, and a wink + wave when it waves. Full costumes keep their own look.
+- **Focus mode**: after ~3 minutes of steady typing/clicking in a work app (editor, Office, Figma, Notion…), the buddy stops chatting (no openers, stretch nudges, evolutions or blind-box parties) and quietly sips coffee next to you. Reminders still come, **softly** (35% volume, a quiet chime, no jumping); "meeting starting now" stays at normal volume. Two minutes away from the keyboard, or a video/game, ends focus. It still dozes, just later.
+- **Reminders are the buddy's job**: about every hour (7am–8pm) it asks PuppetMind for today's meetings (its own conversation, `minds-buddy-schedule`) and sets its own alerts **10 minutes before** and **at the start**. If PuppetMind says "I'll remind you" without a `[remind:]` tag, the buddy asks it for the time and sets it. Every reminder shows "⏰ set for …". Repeats: `[remind:…|what|daily|weekdays|weekly]`. A reminder you don't answer is repeated once after 2 minutes. Right-click → ⏰ Reminders lists everything, with 📅 Check today's meetings now.
+- Replies are kept short: one idea per sentence, 2–3 sentences; the voice reads at most the first 3 sentences, the bubble keeps the rest.
+
 ## Weekly evolution
 Once a week (first one a day after you install), your Mind looks back at your week and grows the buddy: it designs a **new outfit** (cap, beret, headband, halo, bow, flowers, scarf, visor… in its own colours and badge), a **weekly arcade quest** to win it, a **new dream**, and **one idea for a new feature**. Approve ideas with 👍 and they're saved to `IDEAS.md` in this folder: bring it to your next build session. Right-click → 🌱 Evolution → ✨ Evolve now to try it (1 Mind message).
+
+## Live weather
+
+The buddy shows the real weather above its head (clouds, rain, sun, heat, thunderstorm, snow, fog, wind, clear night) using the free Open-Meteo service, no key needed. The city comes from what you told your Mind; change it any time by saying or typing "my city is Kuala Lumpur, Malaysia" or "I moved to Bali". In the menu under Weather choose **Always on** (follows the weather, checked every 30 minutes), **Moments only** (plays for a few seconds when the weather changes, then a tiny icon) or **Off**. Only the city's coordinates are sent to the weather service.
+
+## Menu
+
+Right-click opens a short menu with sections (Play & fun, My look, Music, Presentation, Reminders & focus, Weather, Settings). Settings has a switch back to the classic Windows menu.
+
+## How new merch is drawn (the green mannequin)
+
+Hats, crowns, glasses, bow ties and other accessories are layers on the one shared body. To get a clean layer, the drawing Mind (painter.buddy) receives `renderer/costumes/mannequin.png`: our buddy's shape in chroma green on a magenta background, and draws only the item on it. The app removes everything green and magenta; what is left is the item, lined up with the real body. Nothing of the buddy is in the drawing, so no leftover headband or antennae can show up twice. Green items are not supported this way yet. Full costumes (onesies, suits) still use the classic full-picture way.
+
+## Research projections
+
+Ask for something to look up ("find flights KUL to JKT, 4-6 Dec, under 200 USD", "cari hotel di Bali di bawah 80 USD") and the buddy hands the job to a separate research Mind (`RESEARCH_MIND_ID=search.buddy` in `.env`, with web search). PuppetMind is not asked to research. The results are projected as a live page next to the buddy: cards with prices and details, sort and filter buttons, follow-up questions (they send a new job and refresh the page), Open the site, Save, and Remind me. Nothing is booked or paid for you. The last results stay under Research in the menu. The research Mind's instructions are in `research-mind-instructions.md`.

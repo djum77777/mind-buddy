@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Muach!</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #k { position: fixed; left: 50%; top: 50%; height: 118vmin; transform: translate(-50%, -50%) scale(.05); opacity: 0; will-change: transform; filter: drop-shadow(0 30px 60px rgba(0,0,40,.5)); }
+  #k.go { animation: smooch 3.1s cubic-bezier(.2,.9,.3,1) forwards; }
+  @keyframes smooch {
+    0%   { transform: translate(var(--fx), var(--fy)) scale(.08); opacity: 0; }
+    6%   { opacity: 1; }
+    22%  { transform: translate(-50%, -50%) scale(1.18, .9); }
+    30%  { transform: translate(-50%, -50%) scale(.94, 1.1); }
+    38%  { transform: translate(-50%, -50%) scale(1.06, .97); }
+    46%  { transform: translate(-50%, -50%) scale(1, 1); }
+    52%  { transform: translate(-50%, -50%) scale(1.1, 1.1); }
+    60%  { transform: translate(-50%, -50%) scale(1.02, 1.02); }
+    80%  { transform: translate(-50%, -50%) scale(1, 1); opacity: 1; }
+    100% { transform: translate(var(--fx), var(--fy)) scale(.08); opacity: 0; }
+  }
+  #fog { position: fixed; inset: 0; background: radial-gradient(circle at 50% 58%, rgba(255,170,210,.38), rgba(255,255,255,0) 42%); opacity: 0; }
+  #fog.go { animation: fog 3.1s forwards; } @keyframes fog { 0%, 40% { opacity: 0; } 52% { opacity: 1; } 85% { opacity: .5; } 100% { opacity: 0; } }
+  .h { position: fixed; font-size: 7vmin; animation: fly 1.9s ease-out forwards; pointer-events: none; }
+  @keyframes fly { from { transform: translate(0, 0) scale(.3); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(1.3) rotate(var(--r)); opacity: 0; } }
+</style></head>
+<body><div id="fog"></div><img id="k" src="poses/bigkiss.png" alt=""><script src="kiss.js"></script></body></html>

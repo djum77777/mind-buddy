@@ -5,7 +5,8 @@
   "slot": "head",
   "file": "layers/sunset-cap.png",
   "from": "sunset-cap",
-  "remakeOf": "evo:sunset-trail-cap"
+  "remakeOf": "evo:sunset-trail-cap",
+  "top": true
  },
  "koi-beret": {
   "id": "koi-beret",
@@ -13,7 +14,8 @@
   "slot": "head",
   "file": "layers/koi-beret.png",
   "from": "koi-beret",
-  "remakeOf": "evo:lantern-koi-beret"
+  "remakeOf": "evo:lantern-koi-beret",
+  "top": true
  },
  "beanie": {
   "id": "beanie",
@@ -21,7 +23,8 @@
   "slot": "head",
   "file": "layers/beanie.png",
   "from": "beanie",
-  "remakeOf": "beanie"
+  "remakeOf": "beanie",
+  "top": true
  },
  "bowtie": {
   "id": "bowtie",
@@ -46,7 +49,8 @@
   "slot": "head",
   "file": "layers/party-hat.png",
   "from": "party",
-  "remakeOf": "party"
+  "remakeOf": "party",
+  "top": true
  },
  "remake-flower": {
   "id": "remake-flower",
@@ -62,6 +66,24 @@
   "slot": "head",
   "file": "layers/remake-crown.png",
   "from": "remake-crown",
-  "remakeOf": "crown"
+  "remakeOf": "crown",
+  "top": true
+ },
+ "remake-wizard": {
+  "id": "remake-wizard",
+  "name": "Wizard",
+  "slot": "head",
+  "file": "layers/remake-wizard.png",
+  "from": "remake-wizard",
+  "remakeOf": "wizard",
+  "top": true
+ },
+ "pink-bunny-ears-bdw": {
+  "id": "pink-bunny-ears-bdw",
+  "name": "Pink bunny ears",
+  "slot": "head",
+  "file": "layers/pink-bunny-ears-bdw.png",
+  "from": "pink-bunny-ears-bdw",
+  "top": true
  }
 }

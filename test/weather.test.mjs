@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { kindOf, cityIn, geocode, current, parseCity } from '../lib/weather.js';
+const ok = (n, m) => console.log(`  ✓ ${n}. ${m}`);
+assert.equal(kindOf({ code: 95 }), 'storm'); assert.equal(kindOf({ code: 63 }), 'rain'); assert.equal(kindOf({ code: 73 }), 'snow'); assert.equal(kindOf({ code: 3 }), 'cloudy');
+assert.equal(kindOf({ code: 0, temp: 34 }), 'hot'); assert.equal(kindOf({ code: 0, temp: 27 }), 'sun'); assert.equal(kindOf({ code: 0, isDay: 0 }), 'night'); assert.equal(kindOf({ code: 45 }), 'fog'); assert.equal(kindOf({ code: 1, wind: 45 }), 'wind'); assert.equal(kindOf({ code: 2, temp: 25 }), 'partly');
+ok(1, 'weather codes become scenes: storm, rain, snow, cloudy, hot, sunny, night, fog, wind');
+assert.equal(cityIn('My city is Jakarta now'), 'Jakarta'); assert.equal(cityIn('I moved to Bali.'), 'Bali'); assert.equal(cityIn('set my location to Kuala Lumpur, Malaysia'), 'Kuala Lumpur, Malaysia');
+for (const t of ["I'm in a meeting", 'what is the weather', 'I live in a small flat']) assert.equal(cityIn(t), null, t);
+assert.equal(parseCity('CITY|Kuala Lumpur|Malaysia'), 'Kuala Lumpur, Malaysia'); assert.equal(parseCity('UNKNOWN'), null);
+ok(2, 'she changes the city by telling the buddy; "I\'m in a meeting" is not a city');
+const urls = []; const f = async u => { urls.push(u); return { json: async () => u.includes('geocoding') ? { results: [{ name: 'Kuala Lumpur', country: 'Malaysia', country_code: 'MY', latitude: 3.14, longitude: 101.69 }] } : { current: { weather_code: 95, temperature_2m: 27.4, is_day: 1, wind_speed_10m: 9 } } }; };
+const g = await geocode('Kuala Lumpur, Malaysia', f); assert.equal(g.city, 'Kuala Lumpur'); const c = await current(g, f); assert.equal(kindOf(c), 'storm');
+assert.ok(urls.every(u => u.startsWith('https://') && u.includes('open-meteo.com') && !/key=/.test(u)));
+ok(3, 'the free weather service is asked with only the city / its coordinates (no key, no personal data)');
+console.log('\nAll 3 weather checks passed.');

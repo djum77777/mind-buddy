@@ -22,7 +22,7 @@ addEventListener('resize', fit); fit();
 const now = () => performance.now() / 1000;
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), pick = a => a[Math.floor(Math.random() * a.length)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const Q = new URLSearchParams(location.search);
+const Q = new URLSearchParams(location.search), DEMO = Q.get('demo') === '1';   // demo: opened during the buddy's presentation (no Mind call, no voice)
 let NAME = 'Buddy';
 A.info?.().then(i => { if (i?.name) NAME = i.name; }).catch(() => {});
 
@@ -183,6 +183,7 @@ const AD = window.ArcadeDesign;
 // short trash talk is spoken out loud (ElevenLabs); long lines and in-game brags stay on screen
 let voiceEl = null;
 async function voice(text, mood = 'excited'){
+  if (DEMO) return;
   const t = String(text || '').replace(/^["“']|["”']$/g, '').trim(); if (!t || t.length > 140 || !A.tts) return;
   try { const bytes = await A.tts(t, mood); if (!bytes || !bytes.byteLength) return;
     voiceEl?.pause(); voiceEl = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))); voiceEl.volume = .95; await voiceEl.play(); } catch (_) {}
@@ -616,7 +617,7 @@ async function startGame(name){
   menuEl.innerHTML = `<div class="card"><div class="sub">level ${lv} · you vs ${esc(NAME)}</div><h1>${LABEL[name]}</h1><div class="design" id="design">${designHTML(design, true)}</div><p class="help">${info.help}</p><p class="keys">${info.keys}</p>
     <p class="taunt" id="taunt">${esc(NAME)} is warming up…</p><p class="style" id="style"></p><div class="row"><button class="go" id="go">Start</button></div><p class="keys">Esc closes · P pauses</p></div>`;
   A.event?.({ type: 'start', game: name });
-  const pre = mindPre(name, summary);
+  const pre = DEMO ? Promise.resolve({ style: 'tricky', line: 'Demo mode! Imagine me winning.' }) : mindPre(name, summary);
   let ready = false; const go = () => { if (ready) return; ready = true; removeEventListener('keydown', kd); begin(); };
   const kd = e => { if (e.code === 'Enter' || e.code === 'Space') go(); };
   document.getElementById('go').onclick = go; addEventListener('keydown', kd);

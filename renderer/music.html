@@ -11,7 +11,9 @@
   #wbtns{position:absolute;right:24px;top:20px;display:flex;gap:6px;z-index:6}
   .wb{width:24px;height:24px;border-radius:50%;border:1px solid #9fe6ff66;background:#0a1440aa;color:#bfe9ff;font-size:12px;cursor:pointer;line-height:20px;padding:0}
   .wb:hover{background:#3fb5ff44;color:#fff} #close:hover{background:#ff4f8b55}
-  #drag{right:110px}
+  #drag{right:110px;top:0;height:46px;cursor:grab}
+  #drag::after{content:'';position:absolute;left:50%;top:50%;width:44px;height:5px;margin:-2.5px 0 0 -22px;border-radius:3px;background:#bfe9ff66;top:14px;left:calc(50% + 35px)}
+  #drag:hover::after{background:#bfe9ffcc}
   /* radio panel (right side, instead of lyrics) */
   #radioPanel{display:none;flex-direction:column;gap:9px;min-height:0;min-width:0;overflow:hidden}
   body.radio #radioPanel{display:flex} body.radio #lyrics{display:none}
@@ -33,6 +35,7 @@
   #mini{display:none;position:absolute;left:24px;right:24px;top:20px;bottom:20px;align-items:center;gap:8px;z-index:4}
   body.mini #ui, body.mini #drag{display:none} body.mini #mini{display:flex} body.mini #wbtns{display:none}
   #mini .logo{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#16236b;box-shadow:0 0 12px #ff7ad966;flex:none}
+  #mini{-webkit-app-region:drag;cursor:grab} #mini button{-webkit-app-region:no-drag}
   #mini .np{flex:1;min-width:0;-webkit-app-region:drag;cursor:grab} #mini .t{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 10px #7ad7ff88}
   #mini .s{font-size:11px;color:#9fb8e8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #mini button{width:30px;height:30px;flex:none;border-radius:50%;border:1px solid #9fe6ff55;background:#0b1850aa;color:#e8f4ff;font-size:12px;cursor:pointer;padding:0}

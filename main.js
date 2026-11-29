@@ -3,7 +3,9 @@ import { app, BrowserWindow, ipcMain, globalShortcut, powerMonitor, screen, clip
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { askMind, mockReply, provider, resolveMind, onLateReply, askDrawingMind } from './lib/minds.js';
+import { askMind, mockReply, provider, resolveMind, onLateReply, askDrawingMind, askNamedMind } from './lib/minds.js';
+import { execFile } from 'node:child_process';
+import { FEATURES, slidesPrompt, parseSlides, commitCandidates, slideArtMessage, autoImage, imageFile, editable, cleanEdit, applyEdits, revisePrompt, parseRevision, combinePrompt, scenePrompt, parseScene, layoutOf, iconKey, iconMessage, SYNC_INSTRUCTION } from './lib/showoff.js';
 import { createBrain, fmtTime, parseTags } from './lib/brain.js';
 import { createGoogle } from './lib/google.js';
 import { createWinWatch } from './lib/winwatch.js';
@@ -13,6 +15,11 @@ import { createMusic } from './lib/music.js';
 import { relayStream } from './lib/streamproxy.js';
 import { createHabits } from './lib/habits.js';
 import { parseDream, dreamPrompt, dreamFormatPart } from './lib/dreamspec.js';
+import { promisedReminder, aboutMeetings, scheduleQuestion, parseSchedule, meetingReminders, splitRemind, setNote } from './lib/remindkit.js';
+import { createFocus } from './lib/focus.js';
+import { researchIntent, researchPrompt, parseResearch, spokenSummary, RESEARCH_YES, RESEARCH_NO } from './lib/research.js';
+import { kindOf, WX, cityIn, geocode, current as wxCurrent, cityQuestion, parseCity } from './lib/weather.js';
+import { presentationScript, wantsPresentation, PRESENT_END } from './lib/presentation.js';
 import { createEvolution, evolutionPrompt, parseEvolution, ideasMarkdown, GAMES as EVO_GAMES, blindboxPrompt, parseBlindbox, localBlindbox, RARITY, costumeBriefPrompt, parseCostumeBrief, costumeImagePrompt, costumeDrawMessage } from './lib/evolution.js';
 await import('./renderer/arcade-design.js');                      // the arcade's twists, so weekly quests only use real ones
 const TWISTS = globalThis.ArcadeDesign.TWISTS;
@@ -175,6 +182,7 @@ app.whenReady().then(async () => {
   if (false) { settings.announceAsked = true; writeJson('settings', settings);   // first time: let her choose the announcement voice
     setTimeout(() => { if (!alive()) return; toUI('say', { text: 'New trick! I now make free announcements with a Windows voice. Pick the one you like!', mood: 'excited', action: 'jump', silent: true }); openVoicePicker(); }, 12000); }
   timers.push(setInterval(() => alive() && designCostume().catch(() => {}), 6 * 3600_000)); setTimeout(() => alive() && designCostume().catch(() => {}), 180_000);   // weekly costume, only when the collection runs low
+  timers.push(setInterval(() => alive() && weatherTick(), 30 * 60_000)); setTimeout(() => alive() && sendWx(true), 6000); setTimeout(() => alive() && weatherTick(), 25_000);
   timers.push(setInterval(() => alive() && meetingCheck(), 60_000)); setTimeout(() => alive() && meetingCheck(), 8000);
   timers.push(setInterval(() => alive() && eyes(), 90));
   if (provider() !== 'mock') resolveMind().then(m => { mindName = m.name; toUI('info', info()); log('Mind:', m.name || m.mindId); })
@@ -192,6 +200,13 @@ function info(){
 
 // ---------- mouse: click-through except on the buddy ----------
 ipcMain.on('hover', (e, over) => alive() && win.setIgnoreMouseEvents(!over, { forward: true }));
+// dragging: while the mouse is held, the window follows the real cursor position (smooth even when the buddy is busy drawing)
+let dragT = null, dragOff = null, dragBeatAt = 0;
+function dragStop(){ clearInterval(dragT); dragT = null; dragOff = null; }
+ipcMain.on('drag-beat', () => { if (!alive() || flinging || walking) return; dragBeatAt = Date.now(); if (dragT) return;
+  const c = screen.getCursorScreenPoint(), [x, y] = win.getPosition(); dragOff = { x: c.x - x, y: c.y - y }; let lx = x, ly = y;
+  dragT = setInterval(() => { if (!alive() || Date.now() - dragBeatAt > 1500) return dragStop(); const p = screen.getCursorScreenPoint(), nx = p.x - dragOff.x, ny = p.y - dragOff.y; if (nx !== lx || ny !== ly) { lx = nx; ly = ny; moveTo(nx, ny); } }, 8); });
+ipcMain.on('drag-end', () => dragStop());
 ipcMain.on('drag', (e, { dx, dy }) => { if (!alive() || flinging || walking) return; const [x, y] = win.getPosition(); moveTo(x + dx, y + dy); });
 let lastCursor = '';
 function eyes(){
@@ -211,11 +226,33 @@ ipcMain.handle('ask', async (e, text) => {
   text = String(text || '').trim().slice(0, 2000); if (!text) return null;
   uiStatus.touched = Date.now(); if (!/^\[game helper/.test(text)) initiative.feedback('yes');
   log('you:', text.slice(0, 100)); habits.talk(text, Date.now() - lastHeard < 5000); const t0 = Date.now(); log('🧠 Mind is thinking… (not listening, no voice until the reply is here)');
+  if (pres && !pres.qa) return { text: '', mood: 'happy', done: [] };
+  { const c = !/^\[/.test(text) && cityIn(text); if (c) { log('🌦️ she set her city:', c); setCity(c, false); } }   // the weather follows quietly; her Mind still hears the news and answers          // presenting: no commands, no chat (keyboard / menu only)
+  if (pres && PRESENT_END.test(text)) { endPresentation(); return { text: '', mood: 'happy', done: [] }; }
+  if (!pres && !/^\[/.test(text)) { const w = wantsPresentation(text);
+    if (w === 'yes') { log('🎤 she asked for the presentation'); setTimeout(startPresentation, 2200);
+      return { text: 'Ooh, showtime! Let me warm up my projector.', mood: 'excited', action: 'jump', done: [] }; }
+    if (w === 'maybe') { log('🎤 not sure she wants the presentation: asking'); setTimeout(() => toUI('say', { text: 'Want me to present now?', mood: 'curious', action: 'think', proactive: true, choices: ['Yes, present!', 'Not now'] }), 100);
+      return { text: '', mood: 'curious', done: [] }; } }
+  // her answer to "research it or just chat?": go on with what she first asked
+  if (pendingResearch && Date.now() - pendingResearch.t < 5 * 60000 && (text === RESEARCH_YES || text === RESEARCH_NO)) {
+    const first = pendingResearch.text; pendingResearch = null;
+    if (text === RESEARCH_YES) { log('🔎 she chose research for:', first.slice(0, 100)); runResearch(first);
+      return { text: pickLine(['On it! Scouting the web now.', 'Research mode, go! Results coming on screen.']), mood: 'excited', action: 'think', done: [] }; }
+    log('💬 she chose chat for:', first.slice(0, 100)); text = first; }
+  const intent = !pres && !/^\[/.test(text) && RESEARCH_MIND() ? researchIntent(text) : 'no';
+  if (intent === 'maybe') { pendingResearch = { text, t: Date.now() }; log('🔎 not sure it is research, asking:', text.slice(0, 100));
+    setTimeout(() => toUI('say', { text: 'Want me to research that on the web, or just chat about it?', mood: 'curious', action: 'think', proactive: true, choices: [RESEARCH_YES, RESEARCH_NO] }), 100);
+    return { text: '', mood: 'curious', done: [] }; }
+  if (intent === 'yes') {        // a look-up job: the research Mind searches, the buddy projects the results
+    runResearch(text); return { text: pickLine(['On it! Scouting the web for you, give me a minute.', 'Ooh, a mission! Scouting now, results coming on screen.', 'Leave it to me. Searching the web, hang tight!']), mood: 'excited', action: 'think', done: [] }; }
   const quick = inferGame(text); if (quick) { log('🕹️ opening the arcade (she asked):', quick); lastGameName = quick; openArcade(quick); }
   try {
     const GN = { bubbles: 'Bubble Pop Battle', space: 'Space Duel', brawl: 'Desk Brawl' };
     const said = quick ? `${text}\n\n[app note, not from her: the app has ALREADY opened ${GN[quick]} on her screen for you two. Don't say you can't open or press it; just get hyped and trash-talk a little.]` : text;
-    const r = await brain.talk(said, { onThinking: (t, mood) => toUI('say', { text: t, mood, interim: true }) });
+    const kz = !/^\[/.test(text) && kissWanted(text);                             // a kiss asked in any wording (or with her name misheard): do it right away
+    if (kz) { log('💋 she asked for a', kz, 'kiss'); toUI('kiss', kz); }
+    const r = await brain.talk(!kz ? said : `${said}\n\n[app note, not from her: you have ALREADY ${kz === 'big' ? 'smooshed a giant loud kiss on her whole screen' : 'blown her a shy little kiss'}, with sound. Don't kiss again; just react in one short cheeky line.]`, { onThinking: (t, mood) => toUI('say', { text: t, mood, interim: true }) });
     const gm = !quick && inferGame(text, r.text);
     if (gm) { log('🕹️ opening the arcade (the Mind agreed to play):', gm.game || 'menu'); if (gm.game) lastGameName = gm.game; openArcade(gm.game); }
     const CANT = /\b(can'?t|cannot|unable to|not able to|no way (for me )?to)\b[^.!?]{0,60}\b(open|press|switch|turn|start|launch|click|buttons?)\b|tidak bisa (membuka|buka)|nggak bisa (buka|nyalain)/i;
@@ -225,6 +262,8 @@ ipcMain.handle('ask', async (e, text) => {
     if (r.music) musicCommand(r.music);
     else if (!quick && !gm) { const inf = inferMusic(text, r.text); if (inf) { log('🎵 the Mind said it would play music but sent no music tag, so playing', inf.op, '"' + inf.arg + '"'); openMusic(inf); } }
     log(`buddy (${((Date.now() - t0) / 1000).toFixed(1)} s):`, r.text.slice(0, 100), r.done.length ? JSON.stringify(r.done) : '');
+    for (const d of r.done) if (d.type === 'remind') setTimeout(() => toUI('reminder-set', { note: setNote(d.at, d.repeat), text: d.text }), 700);
+    if (!/^\[/.test(text) && promisedReminder(r.text, r.done)) { log('⏰ the Mind promised a reminder without setting one: fixing it'); setTimeout(() => keepPromise(text, r.text), 300); }
     recentReplies.push({ k: replyKey(r.text), t: Date.now() }); if (recentReplies.length > 20) recentReplies.shift();
     return r;
   } catch (err){ log('ask failed:', err.message); return { text: friendlyError(err), mood: 'confused', action: 'shrug', done: [], error: true }; }
@@ -359,13 +398,15 @@ ipcMain.on('menu', (e, pet = {}) => {
   const pend = reminders.pending().slice(0, 6);
   const wardrobe = (pet.unlocked || []).map(a => ({ label: a.label, type: 'radio', checked: pet.wearing === a.id, click: cmd('wear', a.id) }));
   const colors = (pet.colors || []).map(c => ({ label: c.label, type: 'radio', checked: pet.color === c.id, click: cmd('color', c.id) }));
-  Menu.buildFromTemplate([
+  const T = [
     { label: '🎤 Talk  (Ctrl+Alt+M)', click: () => toUI('listen-toggle') },
     { label: '⌨️ Type to me  (Ctrl+Alt+T)', click: () => { win.focus(); toUI('type'); } },
     { type: 'separator' },
     { label: '🍪 Feed', submenu: [['🍪 Cookie', 'cookie'], ['🍎 Apple', 'apple'], ['🍜 Noodles', 'noodles'], ['☕ Coffee (energy!)', 'coffee'], ['🧋 Boba (party!)', 'boba']].map(([l, id]) => ({ label: l, click: cmd('feed', id) })) },
     { label: '🎵 Music', submenu: [{ label: '📻 Open the radio player', click: () => openMusic({ op: 'ui' }) }, ...(settings.favStations?.length ? [{ label: '⭐ Play my favourites', click: () => openMusic({ op: 'favs', arg: 0 }) }] : []), { type: 'separator' }].concat([['📻 Lofi radio', 'radio|lofi'], ['📻 Jazz radio', 'radio|jazz'], ['📻 Indonesian pop radio', 'radio|indonesia pop'], ['📻 Chill radio', 'radio|chillout']].map(([l, c]) => ({ label: l, click: () => musicCommand(c) })))
       .concat([{ type: 'separator' }, { label: '⏯ Pause / play', enabled: !!musicWin, click: () => musicCommand('toggle') }, { label: '⏭ Next', enabled: !!musicWin, click: () => musicCommand('next') }, { label: '⏹ Stop music', enabled: !!musicWin, click: () => musicCommand('stop') }, { type: 'separator' }, { label: 'Tip: say "play <song>" or "jazz radio"', enabled: false }]) },
+    { label: pres ? '🎤 End my presentation' : '🎤 Present yourself (slides!)', click: () => pres ? endPresentation() : startPresentation() },
+    { label: '🎤 Presentation studio' + (showoff().pending?.length ? '  (new slides to check!)' : ''), click: () => openShowoff() },
     { label: '🕹️ Arcade (you vs me!)', submenu: [{ label: '🫧 Bubble Pop Battle', click: () => openArcade('bubbles') }, { label: '🚀 Space Duel', click: () => openArcade('space') }, { label: '🥊 Desk Brawl', click: () => openArcade('brawl') }] },
     { label: '🎮 Play', submenu: [['✊ Rock paper scissors', 'rps'], ['🔢 Guess the number', 'guess'], ['❓ Quick quiz', 'quiz'], ['🤔 Would you rather', 'wyr'], ['🙌 High five', 'highfive'], ['💃 Dance', 'dance']].map(([l, id]) => ({ label: l, click: cmd('play', id) })) },
     { label: '🎯 Focus timer', submenu: [...[15, 25, 45, 60].map(m => ({ label: `${m} minutes`, click: cmd('focus', m) })), { type: 'separator' }, { label: 'Stop focus', enabled: !!pet.focusing, click: cmd('focus', 0) }] },
@@ -407,7 +448,8 @@ ipcMain.on('menu', (e, pet = {}) => {
     { label: '🔊 Sound effects', type: 'checkbox', checked: settings.sounds !== false, click: () => { settings.sounds = settings.sounds === false; writeJson('settings', settings); toUI('info', info()); } },
     { type: 'separator' },
     { label: google.connected() ? '✅ Google connected — disconnect' : '🔗 Connect Google Calendar + Drive', click: () => google.connected() ? (google.disconnect(), toUI('info', info())) : connectGoogle() },
-    { label: '⏰ Reminders', submenu: pend.length ? pend.map(r => ({ label: `${fmtTime(new Date(r.at))} — ${r.text.slice(0, 40)}`, submenu: [{ label: 'Done / delete', click: () => reminders.done(r.id) }] })) : [{ label: 'No reminders yet — just ask me!', enabled: false }] },
+    { label: `⏰ Reminders${pend.length ? ` (${pend.length})` : ''}`, submenu: [...(pend.length ? pend.slice(0, 20).map(r => ({ label: `${r.kind === 'meeting' ? '📅' : '⏰'} ${fmtTime(new Date(r.at))} — ${r.text.slice(0, 40)}${r.repeat ? ` (${r.repeat})` : ''}`, submenu: [{ label: r.repeat ? 'Skip this one' : 'Done', click: () => reminders.done(r.id) }, { label: 'Delete', click: () => reminders.cancel(r.id) }] })) : [{ label: 'No reminders yet — just ask me!', enabled: false }]),
+      { type: 'separator' }, { label: `📅 Check today's meetings now${meetSync.last ? ` (last: ${fmtTime(new Date(meetSync.last))})` : ''}`, click: () => syncMeetings(true) }] },
     { type: 'separator' },
     { label: '👂 Hands-free: "Hey ' + (mindName || 'Buddy') + '"  (Ctrl+Alt+H)', type: 'checkbox', checked: handsfree, click: () => setHandsFree(!handsfree) },
     { label: '🤫 Quiet mode  (Ctrl+Alt+Q)', type: 'checkbox', checked: quiet, click: () => setQuiet(!quiet) },
@@ -422,8 +464,156 @@ ipcMain.on('menu', (e, pet = {}) => {
     { label: '❓ Hotkeys', click: () => toUI('help') },
     { label: '📄 Open log file', click: () => shell.openPath(LOGFILE) },
     { label: '👋 Quit', click: () => app.quit() },
-  ]).popup({ window: win });
+  ];
+  // ---- a short top level; everything else lives in a few sections
+  const g = re => { const i = T.findIndex(x => x.label && re.test(x.label)); return i < 0 ? null : T.splice(i, 1)[0]; };
+  const grp = (label, items) => { items = items.filter(Boolean); return { label: label + (items.some(x => /to check!/.test(x.label || '')) ? '  🔴' : ''), submenu: items }; };
+  const sep = { type: 'separator' }, w = wx(), now1 = w.kind ? `${WX[w.kind]?.[0] || ''} ${w.temp}°` : 'no city yet';
+  const top = [g(/^🎤 Talk/), g(/^⌨️/), g(/^🎁 Open blind box/), sep,
+    grp('🎮 Play & fun', [g(/^🕹️ Arcade/), g(/^🎮 Play/), g(/^🍪 Feed/), g(/^😊 Expressions/), g(/^💭 Dreams/), g(/^🌱 Evolution/), g(/^📊 My stats/)]),
+    grp('👗 My look', [g(/^👒 Wardrobe/), g(/^🎨 Costume studio/), g(/^📏 Size/)]),
+    g(/^🎵 Music/),
+    { label: '🔎 Research' + (pages().length ? `  (${pages().length} saved)` : ''), submenu: [
+      { label: research.busy ? '⏳ Open (still searching…)' : research.result ? '📄 Open the last results' : 'No results yet', enabled: !!(research.result || research.busy), click: () => openResearch() },
+      ...(pages().length ? [{ type: 'separator' }, { label: 'Saved pages', enabled: false }, ...pages().map(p => ({ label: `${pageIcon(p.result)} ${p.title}  ·  ${ago(p.updatedAt)}`, submenu: [
+        { label: '📄 Open', click: () => openPage(p.id) },
+        { label: '🔄 Open and refresh prices', click: () => { openPage(p.id); runResearch('', { refresh: true }); } },
+        { label: '🗑️ Delete this page', click: () => deletePage(p.id) }] }))] : []),
+      { type: 'separator' },
+      { label: RESEARCH_MIND() ? 'Ask me, e.g. "find flights KUL to JKT, 4-6 Dec, under 200 USD"' : 'Add RESEARCH_MIND_ID to .env to turn this on', enabled: false }] },
+    grp('🎤 Presentation', [g(/Present yourself|End my presentation/), g(/Presentation studio/)]),
+    grp('⏰ Reminders & focus', [g(/^⏰ Reminders/), g(/^🎯 Focus timer/), g(/Google/)]),
+    { label: `🌦️ Weather  (${now1})`, submenu: [
+      { label: w.city ? `📍 ${w.city}${w.country ? ', ' + w.country : ''}` : '📍 No city yet', enabled: false },
+      { label: 'Always on: stays above me and follows the real weather', type: 'radio', checked: w.mode === 'always', click: () => setWxMode('always') },
+      { label: 'Moments only: shows when it changes, then a tiny icon', type: 'radio', checked: w.mode === 'moments', click: () => setWxMode('moments') },
+      { label: 'Off', type: 'radio', checked: w.mode === 'off', click: () => setWxMode('off') }, sep,
+      { label: '🔄 Check the weather now', click: () => weatherTick(true) },
+      { label: '✏️ Change my city…', click: () => { win.focus(); toUI('type'); toUI('say', { text: 'Type or say: "my city is Kuala Lumpur, Malaysia" and I\'ll switch.', mood: 'curious', silent: true }); } }] },
+    sep,
+    grp('⚙️ Settings', [g(/^🗣️ Voice/), g(/^💬 Chattiness/), g(/^👂 Hands-free/), g(/^🤫 Quiet/), g(/^🔊 Sound/), g(/^💤 Doze/), g(/^🚀 Start/),
+      grp('🔒 Privacy', [g(/Off the record/), g(/Forget my activity/), g(/Forget what I remember/)]), g(/^❓ Hotkeys/), g(/^📄 Open log/),
+      { label: 'Use the classic Windows menu', type: 'checkbox', checked: !!settings.classicMenu, click: () => { settings.classicMenu = !settings.classicMenu; writeJson('settings', settings); } }]),
+    g(/Wake up|Nap now/), g(/^🙈 Hide/), { label: '🔄 Restart', click: () => { log('restart from the menu'); app.relaunch(); app.quit(); } }, g(/^👋 Quit/)].filter(Boolean);
+  const rest = T.filter(x => x.type !== 'separator'); if (rest.length) top.find(x => /Settings/.test(x.label)).submenu.push(sep, ...rest);
+  showBuddyMenu(top);
 });
+// ---------- the menu window (modern look); "classic Windows menu" in Settings switches back ----------
+let menuWin = null, menuActs = {}, menuModel = null, menuSeq = 0;
+function modelOf(items){ return items.filter(Boolean).map(it => { if (it.type === 'separator') return { sep: true };
+  const o = { label: it.label, enabled: it.enabled !== false, type: it.type || null, checked: !!it.checked };
+  if (it.submenu) o.sub = modelOf(it.submenu); else if (it.click) { o.id = 'm' + (++menuSeq); menuActs[o.id] = it; } return o; }); }
+function showBuddyMenu(top){
+  if (settings.classicMenu) return Menu.buildFromTemplate(top).popup({ window: win });
+  try {
+    menuActs = {}; menuModel = { title: (mindName || 'Buddy') + '  ·  Lv ' + (readJson('pet', {})?.level || 1), items: modelOf(top) };
+    const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, w = 310, h = Math.min(560, d.height - 30);
+    let x = b.x - w + 36; if (x < d.x) x = Math.min(b.x + b.width - 36, d.x + d.width - w); const y = Math.max(d.y + 8, Math.min(b.y + 20, d.y + d.height - h - 8));
+    try { menuWin?.close(); } catch {}
+    const mw = menuWin = new BrowserWindow({ x, y, width: w, height: h, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, title: 'Buddy menu',
+      webPreferences: { preload: path.join(DIR, 'menu-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+    mw.setAlwaysOnTop(true, 'pop-up-menu'); mw.loadFile(path.join(DIR, 'renderer', 'menu.html'));
+    mw.once('ready-to-show', () => { mw.show(); mw.focus(); }); mw.on('blur', () => { try { mw.close(); } catch {} }); mw.on('closed', () => { if (menuWin === mw) menuWin = null; });
+  } catch (e) { log('menu window failed, using the classic menu:', e.message); Menu.buildFromTemplate(top).popup({ window: win }); }
+}
+ipcMain.handle('menu-model', () => menuModel);
+// ---------- research projections: the research Mind looks things up, the buddy projects a live page ----------
+const RESEARCH_MIND = () => (E.RESEARCH_MIND_ID || '').trim();
+// research = what the window shows now; settings.researchPages = pages she saved (kept until she deletes them, refreshable for new prices)
+const research = { busy: '', query: '', full: '', result: null, error: null, saved: [], pageId: null, ...(settings.research || {}), busy: '' };
+const pages = () => (settings.researchPages ||= []);
+let researchWin = null, researchJob = 0, pendingResearch = null;
+const toResearch = () => { try { researchWin?.webContents.send('research', { ...research, page: pages().find(p => p.id === research.pageId) || null }); } catch {} };
+const saveResearch = () => { settings.research = { query: research.query, full: research.full, result: research.result, saved: research.saved, pageId: research.pageId, thread: research.thread }; writeJson('settings', settings); };
+const pageIcon = r => ({ flights: '✈️', hotels: '🏨', products: '🛍️', places: '📍' }[r?.kind] || '🔎');
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+function openResearch(){
+  if (researchWin && !researchWin.isDestroyed()) { if (researchWin.isMinimized()) researchWin.restore(); researchWin.show(); researchWin.focus(); toResearch(); return; }
+  const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, sb = settings.researchBounds || {};
+  const w = Math.max(520, Math.min(sb.width || 780, d.width - 20)), h = Math.max(420, Math.min(sb.height || 640, d.height - 20));
+  let x = b.x - w - 10; if (x < d.x + 10) x = Math.min(b.x + b.width + 10, d.x + d.width - w - 10); let y = Math.max(d.y + 10, Math.min(b.y + b.height - h, d.y + d.height - h - 10));
+  if (sb.x != null && screen.getDisplayMatching({ x: sb.x, y: sb.y, width: w, height: h })) { x = sb.x; y = sb.y; }
+  researchWin = new BrowserWindow({ x: Math.round(x), y: Math.round(y), width: w, height: h, minWidth: 520, minHeight: 420, frame: false, transparent: true, resizable: true, alwaysOnTop: true,
+    skipTaskbar: false, hasShadow: false, show: false, title: 'Buddy research', webPreferences: { preload: path.join(DIR, 'research-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  researchWin.loadFile(path.join(DIR, 'renderer', 'research.html'));
+  researchWin.once('ready-to-show', () => { researchWin.show(); toResearch(); });
+  const keep = () => { try { if (!researchWin.isMinimized()) { settings.researchBounds = researchWin.getBounds(); writeJson('settings', settings); } } catch {} };
+  researchWin.on('moved', keep); researchWin.on('resized', keep);
+  researchWin.on('closed', () => { researchWin = null; });
+}
+function openPage(id){ const p = pages().find(x => x.id === id); if (!p) return;
+  researchJob++; Object.assign(research, { query: p.query, full: p.full, result: p.result, error: null, busy: '', saved: p.saved || [], pageId: p.id, thread: p.thread || 'buddy-research-' + p.id }); saveResearch(); openResearch(); toResearch(); }
+function deletePage(id){ settings.researchPages = pages().filter(p => p.id !== id); if (research.pageId === id) research.pageId = null; saveResearch(); toResearch(); log('🔎 page deleted'); }
+async function runResearch(ask, { followup = false, refresh = false } = {}){
+  const job = ++researchJob, before = research.result;
+  let full;
+  if (refresh) full = research.full || research.query;
+  else if (followup && (research.full || research.query)) { full = `${research.full || research.query}\nFollow-up from her: ${ask}\n(Earlier results: ${(research.result?.items || []).slice(0, 6).map(i => i.title + (i.price != null ? ' ' + i.price : '')).join('; ')})`; research.pageId = null; }
+  else { full = ask; research.query = ask; research.pageId = null; research.thread = 'buddy-research-' + Date.now().toString(36); }
+  if (!research.thread) research.thread = 'buddy-research-' + Date.now().toString(36);
+  research.full = full; research.busy = refresh ? 'refreshing the prices' : followup ? ask : 'for "' + ask.slice(0, 90) + '"'; research.error = null; openResearch(); toResearch();
+  log('🔎 research', refresh ? 'refresh' : 'started', ':', (refresh ? research.query : ask).slice(0, 120));
+  try {
+    const raw = await askNamedMind(RESEARCH_MIND(), researchPrompt(full, { now: new Date(), city: settings.weather?.city || '' }), { alias: research.thread, timeoutMs: Number(E.RESEARCH_TIMEOUT_MS || 600000) });
+    if (job !== researchJob) return;
+    const r = parseResearch(raw); if (!r) { log('🔎 research reply was not usable:', String(raw).slice(0, 300)); throw new Error('the research Mind did not send results I can show'); }
+    if (refresh && before) { const old = new Map(before.items.map(i => [i.title.toLowerCase(), i.price])); for (const i of r.items) { const p = old.get(i.title.toLowerCase()); if (p != null && i.price != null && Math.abs(p - i.price) >= .5) i.was = p; } }
+    research.result = r; if (!refresh) research.saved = [];
+    const pg = research.pageId && pages().find(p => p.id === research.pageId);
+    if (pg) Object.assign(pg, { result: r, title: r.title, updatedAt: Date.now() });
+    log('🔎 research ready:', r.title, '|', r.items.length, 'items');
+    toUI('say', { text: refresh ? refreshSummary(r) : spokenSummary(r), mood: 'excited', action: 'point' });
+  } catch (e) { if (job !== researchJob) return; research.error = e.message; log('🔎 research failed:', e.message); toUI('say', { text: 'Hmm, my scouting hit a wall. Try again from the results window?', mood: 'worried', silent: true }); }
+  finally { if (job === researchJob) { research.busy = ''; saveResearch(); toResearch(); } }
+}
+function refreshSummary(r){ const ch = r.items.filter(i => i.was != null), c = r.currency ? ' ' + r.currency : '';
+  if (!ch.length) return 'Fresh prices are in! Nothing changed since last time.';
+  const down = ch.filter(i => i.price < i.was).sort((a, b) => (a.price - a.was) - (b.price - b.was))[0];
+  return down ? `Fresh prices! ${down.title} dropped to ${Math.round(down.price)}${c}, was ${Math.round(down.was)}.` : `Fresh prices are in. ${ch.length} went up a bit, sorry!`; }
+ipcMain.handle('research-state', () => ({ ...research, page: pages().find(p => p.id === research.pageId) || null }));
+ipcMain.on('research-op', (e, { op, id, url, text, when, w, h } = {}) => {
+  const item = id && research.result?.items.find(i => i.id === id);
+  if (op === 'close') { try { researchWin?.close(); } catch {} return; }
+  if (op === 'minimize') { try { researchWin?.minimize(); } catch {} return; }
+  if (op === 'resize' && researchWin) { const b = researchWin.getBounds(), d = screen.getDisplayMatching(b).workArea;
+    researchWin.setBounds({ x: b.x, y: b.y, width: Math.round(Math.max(520, Math.min(w || b.width, d.x + d.width - b.x))), height: Math.round(Math.max(420, Math.min(h || b.height, d.y + d.height - b.y))) }); return; }
+  if (op === 'open' && /^https?:\/\//i.test(String(url || ''))) { shell.openExternal(String(url)); log('🔎 opened', String(url).slice(0, 120)); return; }
+  if (op === 'save' && item) { research.saved = research.saved.includes(id) ? research.saved.filter(x => x !== id) : [...research.saved, id]; const pg = pages().find(p => p.id === research.pageId); if (pg) pg.saved = research.saved; saveResearch(); toResearch(); return; }
+  if (op === 'pin' && research.result) {
+    if (research.pageId) { deletePage(research.pageId); return; }                                   // pressing "Saved" again removes the page
+    const p = { id: 'p' + Date.now().toString(36), title: research.result.title, query: research.query, full: research.full, thread: research.thread, result: research.result, saved: research.saved, savedAt: Date.now(), updatedAt: Date.now() };
+    settings.researchPages = [p, ...pages()].slice(0, 20); research.pageId = p.id; saveResearch(); toResearch(); log('🔎 page saved:', p.title); return; }
+  if (op === 'refresh' && (research.full || research.query) && !research.busy) { runResearch('', { refresh: true }); return; }
+  if (op === 'remind' && item) {
+    const at = when === 'tomorrow' ? (() => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; })() : new Date(Date.now() + Math.max(5, Number(when) || 60) * 60000);
+    const c = research.result.currency ? ' ' + research.result.currency : '', txt = `Check ${item.title}${item.price != null ? ' (' + Math.round(item.price) + c + ' when I looked)' : ''}${item.link ? ' ' + item.link : ''}`;
+    reminders.add(at, txt); log('⏰ research reminder:', txt.slice(0, 100), at.toISOString()); toUI('reminder-set', { note: setNote(at), text: txt }); return; }
+  if (op === 'followup' && String(text || '').trim()) { runResearch(String(text).trim().slice(0, 300), { followup: true }); return; }
+  if (op === 'retry' && research.query) runResearch(research.query);
+});
+ipcMain.on('ui-log', (e, m) => log('🎧', String(m || '').slice(0, 200)));
+ipcMain.on('menu-close', () => { try { menuWin?.close(); } catch {} });
+ipcMain.on('menu-click', (e, id) => { const it = menuActs[id]; try { menuWin?.close(); } catch {} if (!it) return;
+  try { it.click({ checked: it.type === 'checkbox' ? !it.checked : true }); } catch (err) { log('menu action failed:', err.message); } });
+// ---------- live weather (free Open-Meteo service; the city comes from what she told her Mind, or "my city is …") ----------
+const wx = () => (settings.weather ||= { mode: 'moments' });
+const sendWx = (show = false) => { const w = wx(); if (w.kind) toUI('weather', { kind: w.kind, temp: w.temp, mode: w.mode, show }); else toUI('weather', { kind: null, mode: w.mode }); };
+function setWxMode(m){ wx().mode = m; writeJson('settings', settings); sendWx(true); if (m !== 'off') weatherTick(true); }
+async function setCity(q, announce = true){
+  try { const gco = await geocode(q); if (!gco) { if (announce) toUI('say', { text: `Hmm, I couldn't find "${q}". Try the city and country, like "my city is Kuala Lumpur, Malaysia".`, mood: 'confused', silent: true }); return false; }
+    Object.assign(wx(), gco, { kind: null }); writeJson('settings', settings); log('🌦️ city set:', gco.city, gco.country); await weatherTick(true, announce); return true;
+  } catch (e) { log('🌦️ city lookup failed:', e.message); if (announce) toUI('say', { text: 'I couldn\'t reach the weather service just now. I\'ll try again later.', mood: 'worried', silent: true }); return false; } }
+let wxBusy = false;
+async function weatherTick(force = false, announce = false){
+  const w = wx(); if (wxBusy || (w.mode === 'off' && !force)) return; wxBusy = true;
+  try {
+    if (w.lat == null) { if (provider() === 'mock' || Date.now() - (w.askedAt || 0) < 12 * 3600_000) return; w.askedAt = Date.now(); writeJson('settings', settings);
+      const c = parseCity(await ask('weather', cityQuestion())); if (!c) { log('🌦️ no city known yet'); return; } wxBusy = false; await setCity(c, false); return; }
+    const c = await wxCurrent(w), kind = kindOf(c), changed = kind !== w.kind; Object.assign(w, { kind, temp: Math.round(c.temp), at: Date.now() }); writeJson('settings', settings);
+    log('🌦️', w.city + ':', WX[kind]?.[1], w.temp + '°'); sendWx(changed || force);
+    if (announce) toUI('say', { text: `Got it, ${w.city}! It's ${WX[kind]?.[1]} there, ${w.temp} degrees.`, mood: 'happy', action: 'ok', silent: true });
+  } catch (e) { log('🌦️ weather check failed:', e.message); } finally { wxBusy = false; }
+}
 async function connectGoogle(){
   if (!google.configured()) return toUI('say', { text: 'First add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the .env file. The README shows how!', mood: 'curious', action: 'think' });
   toUI('say', { text: 'Opening Google sign-in in your browser…', mood: 'excited', silent: true });
@@ -473,6 +663,10 @@ function setFavourite(name){
 }
 // safety net: "988 FM, firing it now!" with no [music:…] tag still plays
 // ---------- games: open the arcade when she asks to play, even if the Mind only says "let's go" ----------
+function kissWanted(u){ u = String(u || '');
+  if (!/\b(kiss|kisses|cium|sun)\b/i.test(u) || /\b(don'?t|do not|never|jangan|stop|no more)\b/i.test(u)) return null;
+  if (!/\b(give|gimme|blow|want|need|how about|another|one more|again|can i (have|get)|kiss me|a kiss|some kiss|big(ger)? kiss|cium|sun dong|please)\b/i.test(u)) return null;
+  return /\b(big|bigger|biggest|huge|giant|loud|louder|real|screen|besar|gede)\b/i.test(u) ? 'big' : 'blow'; }
 let gameTalkAt = 0, lastGameName = null; const pickLine = a => a[Math.floor(Math.random() * a.length)];
 const GAME_RES = [['bubbles', /\bbubble(s| pop)?\b(?! ?tea)|gelembung|balon/i], ['space', /space ?(duel|ship|game|shooter)?|shoot(ing|er)|tembak|pesawat/i], ['brawl', /brawl|\bfight(ing)?\b|berantem|tinju|\bduel\b/i]];
 const gameIn = t => { for (const [g, re] of GAME_RES) if (re.test(String(t || ''))) return g; return null; };
@@ -573,7 +767,8 @@ let cele = null, celeReady = false, celeQueue = [];
 function toCele(ch, d){ if (cele && !cele.isDestroyed() && celeReady) cele.webContents.send(ch, d); else celeQueue.push([ch, d]); }
 function openCelebrate(){
   if (cele && !cele.isDestroyed()) { cele.show(); cele.focus(); return true; }
-  if (uiStatus.inCall) { log('🎁 blind box: in a meeting, keeping the party for later'); return false; }   // never pop a party over a meeting
+  if (uiStatus.inCall) { log('🎁 blind box: in a meeting, keeping the party for later'); return false; }
+  if (deepFocus.on) { log('🎁 blind box: she is focused, keeping the party for later'); return false; }   // never pop a party over a meeting
   const d = screen.getDisplayMatching(win.getBounds()).bounds;
   cele = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height, frame: false, transparent: true, resizable: false, movable: false, alwaysOnTop: true, skipTaskbar: true,
     hasShadow: false, show: false, title: 'Blind box!', webPreferences: { preload: path.join(DIR, 'celebrate-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
@@ -593,13 +788,13 @@ ipcMain.on('cele-open', () => toUI('cmd', { type: 'openbox' }));
 ipcMain.on('cele-later', () => cele?.close());
 ipcMain.on('cele-done', () => cele?.close());
 
-function openArcade(name){
+function openArcade(name, { demo = false } = {}){
   if (arcade && !arcade.isDestroyed()) { arcade.show(); arcade.focus(); if (name) arcade.webContents.send('arcade-game', name); return; }
   const d = screen.getDisplayMatching(win.getBounds()).workArea, w = 760, h = 540;
   arcade = new BrowserWindow({ width: w, height: h, x: Math.round(d.x + (d.width - w) / 2), y: Math.round(d.y + (d.height - h) / 2), frame: false, transparent: true, resizable: false,
     alwaysOnTop: true, skipTaskbar: false, show: false, title: 'Buddy Arcade', webPreferences: { preload: path.join(DIR, 'arcade-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
   const bb = win.getBounds(), bx = (bb.x + bb.width / 2 - (d.x + d.width / 2)) / (w / 2), by = (bb.y + bb.height / 2 - (d.y + d.height / 2)) / (h / 2);   // beam comes from the buddy's side
-  arcade.loadFile(path.join(DIR, 'renderer', 'arcade.html'), { query: { ...(name ? { game: name } : {}), bx: String(Math.max(-1, Math.min(1, bx)).toFixed(2)), by: String(Math.max(-1, Math.min(1, by)).toFixed(2)) } });
+  arcade.loadFile(path.join(DIR, 'renderer', 'arcade.html'), { query: { ...(name ? { game: name } : {}), ...(demo ? { demo: '1' } : {}), bx: String(Math.max(-1, Math.min(1, bx)).toFixed(2)), by: String(Math.max(-1, Math.min(1, by)).toFixed(2)) } });
   arcade.once('ready-to-show', () => { arcade.show(); arcade.focus(); });
   arcade.on('closed', () => { arcade = null; uiStatus.game = false; toUI('arcade', { type: 'closed' }); });
   uiStatus.game = true; toUI('arcade', { type: 'open', game: name });
@@ -609,6 +804,207 @@ ipcMain.on('arcade-event', (e, ev) => toUI('arcade', ev));
 ipcMain.on('arcade-result', (e, r) => { habits.game(r.game); if (r.weekly && r.won) { const q = evo.completeQuest(); if (q) { log('⭐ weekly quest done:', q.name); setTimeout(() => toUI('evolution-reward', q), 2500); } } log('arcade:', r.game, r.won ? 'you won' : r.tie ? 'tie' : 'buddy won', r.score); toUI('arcade', { type: 'result', ...r }); });
 ipcMain.on('open-arcade', (e, name) => openArcade(name));
 
+// ---------- presentation: the buddy presents itself on projected slides (script in lib/presentation.js) ----------
+let pres = null, presWin = null;
+function presenterName(){
+  if ((E.PRESENTER_NAME || '').trim()) return E.PRESENTER_NAME.trim();
+  for (const f of profile.facts || []) { const m = String(f).match(/(?:name is|named|called)\s+([A-Z][\p{L}'-]+)/u); if (m) return m[1]; }
+  return '';
+}
+const presSend = (ch, d) => { if (presWin && !presWin.isDestroyed()) presWin.webContents.send(ch, d); };
+const presAlive = tok => pres && pres.tok === tok;
+async function startPresentation(opts = {}){
+  if (pres || !alive()) return;
+  const disp = screen.getDisplayMatching(win.getBounds()), d = disp.bounds, wa = disp.workArea, old = win.getBounds();
+  const slides = allSlides(opts.preview || []).filter(s => !s.hidden).map(s => ({ ...s, final: false })); if (!slides.length) return; slides[slides.length - 1].final = true;
+  pres = { i: 0, tok: 0, slides, paused: false, old, wait: null, radio: false, arcade: false };
+  uiStatus.presenting = true; if (sleeping) { await wakeUp(false); await wait(800); }
+  moveTo(wa.x + wa.width * .80 - old.width / 2, wa.y + wa.height * .52 - old.height / 2);           // the buddy stands beside its projection
+  presWin = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, hasShadow: false, show: false,
+    title: 'Buddy presents', webPreferences: { preload: path.join(DIR, 'present-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  presWin.loadFile(path.join(DIR, 'renderer', 'present.html'));
+  presWin.once('ready-to-show', () => { presWin.show(); presWin.focus(); win.moveTop();
+    const b = win.getBounds(); presSend('present-init', { bx: b.x - d.x + b.width * .28, by: b.y - d.y + b.height * .66 }); setTimeout(() => runSlide(opts.preview?.length ? Math.max(0, slides.findIndex(x => x.id === opts.preview[0].id)) : 0), 1300); });
+  presWin.on('closed', () => { presWin = null; if (pres) endPresentation(); });
+  log('🎤 presentation started:', slides.length, 'slides');
+}
+function sayLine(st, tok){
+  const id = Date.now() + Math.random();
+  toUI('present-line', { id, text: st.say, mood: st.mood, action: st.action });
+  return new Promise(res => { const done = () => { if (pres?.wait?.id === id) pres.wait = null; res(); };
+    if (pres) pres.wait = { id, done }; setTimeout(done, Math.max(5000, st.say.length * 110) + 4000); });
+}
+ipcMain.on('present-done', (e, id) => { if (pres?.wait?.id === id) pres.wait.done(); });
+async function presDemo(what){
+  if (what === 'radio-on') { pres.radio = true; presSend('present-radio', true); openMusic(settings.favStations?.length ? { op: 'favs', arg: 0 } : { op: 'radio', arg: 'pop' }); }
+  if (what === 'radio-off') { pres.radio = false; presSend('present-radio', false); musicCommand('stop'); setTimeout(() => { try { musicWin?.minimize(); } catch {} }, 300); }
+  if (what === 'arcade-open') { pres.arcade = true; openArcade('bubbles', { demo: true }); }
+  if (what === 'arcade-close') { pres.arcade = false; arcade?.close(); setTimeout(() => { try { presWin?.focus(); win.moveTop(); } catch {} }, 300); }
+}
+async function runSlide(i){
+  if (!pres) return; i = Math.max(0, Math.min(pres.slides.length - 1, i));
+  const tok = ++pres.tok; pres.i = i; const s = pres.slides[i]; pres.qa = false; toUI('present-deaf', true);
+  if (pres.radio && s.id !== 'radio') await presDemo('radio-off'); if (pres.arcade && s.id !== 'arcade') await presDemo('arcade-close');
+  presSend('present-slide', { i, n: pres.slides.length, slide: (s.art || s.duo) ? withArt(s) : s, layers: layerList().map(l => ({ id: l.id, name: l.name, file: l.file })) });
+  await wait(1100);
+  for (const st of s.steps){
+    while (pres?.paused && presAlive(tok)) await wait(200);
+    if (!presAlive(tok)) return;
+    if (st.reveal) presSend('present-reveal');
+    if ('wear' in st) { toUI('present-wear', st.wear); presSend('present-wear', st.wear); }
+    if (st.action) presSend('present-hot', st.action); if (st.mood) presSend('present-hot', st.mood);
+    if (st.demo) await presDemo(st.demo);
+    if (st.say) { presSend('present-caption', st.say); await sayLine(st, tok); }
+    else if (st.mood || st.action) toUI('present-line', { id: 0, text: '', mood: st.mood, action: st.action });
+    if (st.wait) await wait(st.wait);
+  }
+  if (presAlive(tok)) presSend('present-reveal', true);                // anything still hidden on this slide appears
+  if (presAlive(tok) && s.final) { pres.qa = true; toUI('present-deaf', false); log('🎤 last slide: listening again for questions'); }
+  if (!presAlive(tok) || s.final) return;
+  await wait(1400); if (presAlive(tok)) runSlide(i + 1);
+}
+function presentCtl(op){
+  if (!pres) return;
+  const skip = () => { toUI('present-stop'); pres.wait?.done(); };
+  if (op === 'next') { skip(); runSlide(pres.i + 1); }
+  if (op === 'back') { skip(); runSlide(pres.i - 1); }
+  if (op === 'pause' || (op === 'toggle' && !pres.paused)) { pres.paused = true; presSend('present-paused', true); }
+  else if (op === 'resume' || op === 'toggle') { pres.paused = false; presSend('present-paused', false); }
+  if (op === 'end') endPresentation();
+}
+ipcMain.on('present-ctl', (e, op) => presentCtl(op));
+// ---------- the BIG kiss: zooms up from the buddy and squishes against the whole screen ----------
+let kissWin = null;
+ipcMain.on('big-kiss', () => {
+  if (kissWin || pres || uiStatus.inCall || !alive()) return;
+  const d = screen.getDisplayMatching(win.getBounds()).bounds, b = win.getBounds(), silent = quiet || settings.voiceOff;
+  kissWin = new BrowserWindow({ x: d.x, y: d.y, width: d.width, height: d.height, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false,
+    alwaysOnTop: true, title: 'Muach!', webPreferences: { contextIsolation: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' } });
+  kissWin.setAlwaysOnTop(true, 'screen-saver'); kissWin.setIgnoreMouseEvents(true);
+  kissWin.loadFile(path.join(DIR, 'renderer', 'kiss.html'), { query: { bx: String(Math.round(b.x - d.x + b.width / 2)), by: String(Math.round(b.y - d.y + b.height * .65)), ...(silent ? { quiet: '1' } : {}) } });
+  kissWin.once('ready-to-show', () => kissWin?.showInactive());
+  kissWin.on('closed', () => { kissWin = null; });
+  setTimeout(() => toUI('say', { text: 'Muaaaaach!', mood: 'lovestruck', answer: true }), 900);
+  setTimeout(() => { try { kissWin?.close(); } catch {} }, 3400); log('💋 big kiss');
+});
+// ---------- presentation studio: showoff.mind writes new slides for the features she picks ----------
+const showoff = () => { const o = (settings.showoff ||= { extras: [], pending: null, lastRefresh: 0, error: null }); o.extras ||= []; o.edits ||= {}; o.order ||= []; o.art ||= {}; o.icons ||= {}; return o; };
+// every slide as it will be shown: built-in + added, with her edits, order and hidden flags
+function allSlides(preview = []){ const o = showoff();
+  return applyEdits(presentationScript({ name: presenterName(), layers: layerList().map(l => l.id), costumes: costumeList().filter(c => !c.body && !c.remakeOf).map(c => c.id), extras: [...o.extras, ...preview] }), o).map(s => !s.art && o.art[s.id]?.art ? { ...s, art: o.art[s.id].art } : s); }   // built-in slides can have a painted picture too
+async function askShowoff(what, fn){ const o = showoff(); if (showoffBusy || !SLIDES_MIND()) return; showoffBusy = what; o.error = null; toShowoff();
+  try { await fn(o); } catch (e) { o.error = e.message; log('🎤', what, 'failed:', e.message); } finally { showoffBusy = false; writeJson('settings', settings); toShowoff(); } }
+let showoffWin = null, showoffBusy = false, showoffCands = [];
+const SLIDES_MIND = () => (E.SLIDES_MIND_ID || '').trim();
+function gitLog(since){ return new Promise(ok => { try { execFile('git', ['log', '--no-merges', `--since=${new Date(since).toISOString()}`, '--pretty=%s', '-n', '40'], { cwd: DIR, timeout: 8000, windowsHide: true }, (err, out) => ok(err ? '' : String(out))); } catch { ok(''); } }); }
+async function showoffCandidates(){
+  const o = showoff(), shown = new Set(o.extras.flatMap(e => e.from || []));
+  const git = commitCandidates(await gitLog(o.lastRefresh || Date.now() - 30 * 86400_000));
+  return [...FEATURES, ...git].filter(c => !shown.has(c.id));
+}
+async function showoffState(){ const o = showoff(); if (!showoffBusy) showoffCands = await showoffCandidates();
+  return { mind: SLIDES_MIND(), painter: IMG_SERVICE() === 'mind' ? E.DRAW_MIND_ID.trim() : '', busy: showoffBusy, pending: o.pending && o.pending.map(withArt), extras: o.extras.map(withArt), error: o.error, candidates: showoffCands, revision: o.revision || null,
+    slides: allSlides().map(s => ({ id: s.id, title: s.title, kicker: s.kicker, hidden: !!s.hidden, edited: !!o.edits[s.id] && Object.keys(o.edits[s.id]).some(k => k !== 'hidden'), added: o.extras.some(x => x.id === s.id), last: !!s.final, demo: s.steps.some(x => x.demo || x.wear), ed: editable(s), layout: layoutOf(s),
+      cards: s.duo ? s.duo.map(c => { const k = iconKey(c.name), it = o.icons[k] || {}; return { ...c, key: k, iconUrl: iconUrl(k), painting: it.status === 'painting', iconError: it.error || null }; }) : null, pic: (a => ({ id: s.id, art: a.art || null, artUrl: artUrl(a), artStale: !!a.artStale, artError: a.artError || null, noArt: !!a.noArt }))(o.extras.find(x => x.id === s.id) || o.art[s.id] || {}) })) }; }
+// ---- painter.buddy paints a picture for each new slide (one at a time); she can redraw or drop it
+const SLIDE_ART = path.join(DATA, 'slide-art'); mkdirSync(SLIDE_ART, { recursive: true });
+const artUrl = s => { if (!s?.art || s.art === 'painting') return null; try { return 'data:image/png;base64,' + readFileSync(path.join(SLIDE_ART, path.basename(s.art))).toString('base64'); } catch { return null; } };
+const withArt = s => ({ ...s, artUrl: layoutOf(s) === 'cards' ? null : artUrl(s), imageFile: imageFile(s.image || (layoutOf(s) === 'cards' ? 'buddy' : autoImage(s))),
+  ...(s.duo ? { duo: s.duo.map(c => ({ ...c, iconUrl: iconUrl(iconKey(c.name)) })) } : {}) });      // cards: one library icon per card, no scene
+// ---- the shared icon library: one painted icon per named thing (PuppetMind, painter.buddy…), reused on every slide
+const iconUrl = k => { const f = showoff().icons[k]?.file; if (!f) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(SLIDE_ART, path.basename(f))).toString('base64'); } catch { return null; } };
+function queueIcon(name, role = ''){ if (IMG_SERVICE() !== 'mind') return; const o = showoff(), k = iconKey(name); if (!k) return; const it = (o.icons[k] ||= {});
+  if (it.status === 'painting') return; Object.assign(it, { name, role, status: 'painting', error: null, fresh: !!it.file }); if (!paintQueue.includes('icon:' + k)) paintQueue.push('icon:' + k); writeJson('settings', settings); toShowoff(); paintNext(); }
+function ensureIcons(){ if (IMG_SERVICE() !== 'mind') return; const o = showoff(); for (const s of [...allSlides(), ...(o.pending || [])]) if (s.duo && !s.hidden) for (const c of s.duo) { const it = o.icons[iconKey(c.name)]; if (!it?.file && it?.status !== 'painting' && !it?.error) queueIcon(c.name, c.role); } }
+async function paintIcon(k){ const o = showoff(), it = o.icons[k]; if (!it) return;
+  try { log('🎨 painter.buddy is painting the icon:', it.name);
+    const buf = await drawWithMind(iconMessage(it.name, it.role), 'buddy-slide-art', { fresh: !!it.fresh, withRef: false });
+    const w = await labWindow(), cut = await w.webContents.executeJavaScript(`cutBg(${JSON.stringify('data:image/png;base64,' + buf.toString('base64'))})`, true);
+    const file = `icon-${k}-${Date.now().toString(36)}.png`; writeFileSync(path.join(SLIDE_ART, file), Buffer.from(cut.split(',')[1], 'base64')); Object.assign(it, { file, status: null, error: null }); log('🎨 icon ready:', it.name);
+  } catch (e) { Object.assign(it, { status: null, error: e.message }); log('🎨 icon failed:', it.name, e.message); }
+  writeJson('settings', settings); toShowoff(); }
+const paintQueue = []; let painting = false;
+function slideById(id){ const o = showoff(), l = [...(o.pending || []), ...o.extras].filter(s => s.id === id);
+  if (!l.length && allSlides().some(s => s.id === id)) l.push(o.art[id] ||= { id, builtin: true }); return l; }
+function queuePaint(id){ if (IMG_SERVICE() !== 'mind') return; slideById(id).forEach(s => { if (s.art && s.art !== 'painting') s.fresh = true; s.art = 'painting'; s.artError = null; s.noArt = false; }); if (!paintQueue.includes(id)) paintQueue.push(id); writeJson('settings', settings); toShowoff(); paintNext(); }
+async function paintNext(){
+  if (painting || !paintQueue.length) return; painting = true; const id = paintQueue.shift();
+  if (String(id).startsWith('icon:')) { await paintIcon(id.slice(5)); painting = false; paintNext(); return; }
+  const s0 = slideById(id)[0]; let file = null, err = null;
+  if (s0 && !s0.noArt) try {
+    log('🎨 painter.buddy is painting the slide:', s0.title || id);
+    const now1 = allSlides().find(x => x.id === id), scene = (s0.artStale || s0.builtin) && now1 ? `props that show "${now1.title}": ${[...(now1.bullets || now1.flow || []), ...now1.steps.map(x => x.say).filter(Boolean)].join('; ').slice(0, 200)}` : (s0.illustration || `props that show: ${s0.title}`);
+    let directed = null;                                                       // showoff.mind directs the scene whenever the slide's own description is missing or out of date
+    if (SLIDES_MIND() && now1 && (s0.artStale || s0.builtin || !s0.illustration)) try { directed = parseScene(await askNamedMind(SLIDES_MIND(), scenePrompt({ slide: now1, name: presenterName() }), { alias: 'buddy-slides', timeoutMs: 180000 })); if (directed) { s0.illustration = directed; log('🎬', SLIDES_MIND(), 'directed the scene:', directed.slice(0, 140)); } } catch (e) { log('🎬 scene direction failed, using the slide text:', e.message); }
+    const buf = await drawWithMind(slideArtMessage(directed || scene), 'buddy-slide-art', { fresh: !!s0.fresh, withRef: false });   // props only: no buddy reference, so it isn't tempted to draw her
+    const w = await labWindow(), cut = await w.webContents.executeJavaScript(`cutBg(${JSON.stringify('data:image/png;base64,' + buf.toString('base64'))})`, true);
+    file = `${id}-${Date.now().toString(36)}.png`; writeFileSync(path.join(SLIDE_ART, file), Buffer.from(cut.split(',')[1], 'base64')); log('🎨 slide picture ready:', s0.title || id);
+  } catch (e) { err = e.message; log('🎨 slide picture failed:', e.message); }
+  slideById(id).forEach(s => { if (s.noArt) return; s.art = file; s.artError = err; if (file) s.artStale = false; });
+  writeJson('settings', settings); toShowoff(); painting = false; paintNext();
+}
+const toShowoff = async () => { if (showoffWin && !showoffWin.isDestroyed()) showoffWin.webContents.send('showoff', await showoffState()); };
+ipcMain.handle('showoff-state', () => showoffState());
+function openShowoff(){
+  if (showoffWin && !showoffWin.isDestroyed()) { showoffWin.show(); showoffWin.focus(); toShowoff(); return; }
+  showoffWin = new BrowserWindow({ width: 600, height: 760, title: 'Presentation studio', autoHideMenuBar: true, backgroundColor: '#0d1030', alwaysOnTop: true,
+    webPreferences: { preload: path.join(DIR, 'showoff-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  showoffWin.loadFile(path.join(DIR, 'renderer', 'showoff.html')); showoffWin.on('closed', () => { showoffWin = null; });
+}
+async function refreshSlides(pickedIds = [], own = ''){
+  const o = showoff(); if (showoffBusy || !SLIDES_MIND()) return;
+  const picked = showoffCands.filter(c => pickedIds.includes(c.id)); if (own) picked.push({ id: 'own:' + Date.now(), name: own.slice(0, 120), note: 'described by her' });
+  if (!picked.length) return;
+  showoffBusy = true; o.error = null; toShowoff(); log('🎤 asking', SLIDES_MIND(), 'for slides about:', picked.map(p => p.name).join(', '));
+  try {
+    const current = presentationScript({ name: presenterName(), extras: o.extras });
+    const reply = await askNamedMind(SLIDES_MIND(), slidesPrompt({ current, picked, name: presenterName() }), { alias: 'buddy-slides' });
+    const slides = parseSlides(reply).map(s => ({ ...s, from: picked.map(p => p.id) }));
+    o.pending = slides; log('🎤 new slides ready for her check:', slides.map(s => s.title).join(' | '));
+    setTimeout(() => slides.forEach(s => queuePaint(s.id)), 200);
+    toUI('say', { text: 'Ooh, new slides about me are ready! Check them in the presentation studio.', mood: 'excited', action: 'jump', silent: true });
+  } catch (e) { o.error = e.message; log('🎤 slides failed:', e.message); }
+  finally { showoffBusy = false; writeJson('settings', settings); toShowoff(); }
+}
+ipcMain.on('showoff', (e, { op, picked, own, id, ids, edit, dir, instruction } = {}) => {
+  const o = showoff(), cur = () => allSlides(), E1 = i => (o.edits[i] ||= {});
+  const stale = i => { o.extras.filter(x => x.id === i).forEach(x => { x.artStale = true; }); if (o.art[i]?.art) o.art[i].artStale = true; };      // her words changed: the picture may no longer match
+  if (op === 'edit' && id) { const s = cur().find(x => x.id === id); if (s) { Object.assign(E1(id), cleanEdit(edit, s)); stale(id); } }
+  if (op === 'hide' && id) E1(id).hidden = !E1(id).hidden;
+  if (op === 'icon-paint' && edit?.name) { const k = iconKey(edit.name); if (o.icons[k]) o.icons[k].error = null; queueIcon(edit.name, edit.role || ''); return; }
+  if (op === 'sync' && id) { op = 'revise'; instruction = SYNC_INSTRUCTION; }
+  if (op === 'reset' && id) delete o.edits[id];
+  if (op === 'move' && id) { const L = cur().map(s => s.id), i = L.indexOf(id), j = i + (dir < 0 ? -1 : 1); if (i >= 0 && j >= 0 && j < L.length) { [L[i], L[j]] = [L[j], L[i]]; o.order = L; } }
+  if (op === 'revise' && id && instruction) { askShowoff('revising a slide', async () => { const s = cur().find(x => x.id === id); if (!s) return;
+      const r = await askNamedMind(SLIDES_MIND(), revisePrompt({ slide: s, instruction, name: presenterName() }), { alias: 'buddy-slides' });
+      o.revision = { id, title: s.title, before: editable(s), after: { ...editable(s), ...Object.fromEntries(Object.entries(parseRevision(r, s)).filter(([, v]) => Array.isArray(v) ? v.length : v)) } }; log('🎤 revised slide ready:', s.title); }); return; }
+  if (op === 'use-revision' && o.revision) { const s = cur().find(x => x.id === o.revision.id); if (s) { Object.assign(E1(s.id), cleanEdit(o.revision.after, s)); stale(s.id); } o.revision = null; }
+  if (op === 'skip-revision') o.revision = null;
+  if (op === 'combine' && ids?.length >= 2) { askShowoff('combining slides', async () => { const ss = cur().filter(x => ids.includes(x.id)); if (ss.length < 2) return;
+      const r = await askNamedMind(SLIDES_MIND(), combinePrompt({ slides: ss, name: presenterName() }), { alias: 'buddy-slides' });
+      const one = parseSlides(r).slice(0, 1).map(s => ({ ...s, replaces: ss.map(x => x.id), from: ss.flatMap(x => o.extras.find(e => e.id === x.id)?.from || []) }));
+      o.pending = one; log('🎤 combined slide ready:', one[0].title); setTimeout(() => queuePaint(one[0].id), 200); }); return; }
+  if (op === 'use' && o.pending) for (const p of o.pending) if (p.replaces?.length) {            // a combined slide takes the place of the slides it replaces
+    const L = cur().map(s => s.id), at = L.indexOf(p.replaces[0]); o.order = L.filter(i => !p.replaces.includes(i) && i !== p.id); o.order.splice(Math.max(0, Math.min(at, o.order.length)), 0, p.id);
+    for (const rid of p.replaces) { if (o.extras.some(x => x.id === rid)) o.extras = o.extras.filter(x => x.id !== rid); else E1(rid).hidden = true; } }
+  if (op === 'refresh') refreshSlides(picked || [], own || '');
+  if (op === 'use' && o.pending) { const ids = new Set(o.pending.map(s => s.id)); o.extras = [...o.extras.filter(s => !ids.has(s.id)), ...o.pending.map(s => ({ ...s, fresh: undefined }))]; o.pending = null; o.lastRefresh = Date.now(); log('🎤 slides added to the presentation'); }
+  if (op === 'skip') o.pending = null;
+  if (op === 'remove') o.extras = o.extras.filter(s => s.id !== id);
+  if (op === 'redraw' && id) { queuePaint(id); return; }
+  if (op === 'noart' && id) slideById(id).forEach(s => { s.noArt = true; s.art = null; const q = paintQueue.indexOf(id); if (q >= 0) paintQueue.splice(q, 1); });
+  if (op === 'preview' && o.pending) { const p = o.pending; if (!pres) startPresentation({ preview: p }); }
+  writeJson('settings', settings); toShowoff(); setTimeout(ensureIcons, 300);      // any card without a library icon gets one painted
+});
+function endPresentation(){
+  if (!pres) return; const p = pres; pres = null; uiStatus.presenting = false;
+  toUI('present-stop'); toUI('present-wear', { clear: true }); toUI('present-deaf', false);
+  if (p.radio) musicCommand('stop'); if (p.arcade) arcade?.close();
+  presSend('present-end'); setTimeout(() => { try { presWin?.close(); } catch {} }, 900);
+  moveTo(p.old.x, p.old.y); log('🎤 presentation ended');
+  setTimeout(() => toUI('say', { text: 'Phew! How did I do? Be honest. Actually, be nice.', mood: 'shy', action: 'giggle', silent: true }), 1200);
+}
+
 // ---------- initiative: it starts conversations at natural pauses ----------
 const uiStatus = { busy: false, focus: false, inCall: false, touched: Date.now(), hidden: false, game: false, music: false };
 ipcMain.on('status', (e, st) => Object.assign(uiStatus, st));
@@ -617,7 +1013,7 @@ const CHATTY = { quiet: '🤐 Quiet (only when asked)', normal: '🙂 Normal (ev
 const initiative = createInitiative({
   level: () => settings.chattiness || 'normal',
   flags: () => (settings.initiative ||= {}), saveFlags: () => writeJson('settings', settings),
-  blocked: () => !alive() || (sleeping && !dozing) || quiet || !win.isVisible() || uiStatus.busy || uiStatus.focus || uiStatus.inCall || uiStatus.game || uiStatus.music || fixing,
+  blocked: () => !alive() || (sleeping && !dozing) || quiet || !win.isVisible() || uiStatus.busy || uiStatus.focus || uiStatus.inCall || uiStatus.game || uiStatus.music || uiStatus.presenting || deepFocus.on || fixing,
   lastTouchAgo: () => Date.now() - (uiStatus.touched || 0),
   timeline, google, reminders, facts: () => profile.facts, log,
   speak: async (kind, ctx) => {
@@ -661,7 +1057,7 @@ ipcMain.handle('layers', () => layerList());
 // face accessories (e.g. a duck bill over the mouth), listed in renderer/accessories/accessories.json
 function accessoryList(){ try { return Object.values(JSON.parse(readFileSync(path.join(DIR, 'renderer', 'accessories', 'accessories.json'), 'utf8'))); } catch { return []; } }
 ipcMain.handle('accessories', () => accessoryList());
-ipcMain.handle('art', (e, f = 'buddy-base.png') => { if (!ART_FILES.has(f) && !/^(costumes|accessories|layers)\/[a-z0-9-]+\.png$/.test(f)) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } });
+ipcMain.handle('art', (e, f = 'buddy-base.png') => { if (!ART_FILES.has(f) && !/^(costumes|accessories|layers|poses)\/[a-z0-9-]+\.png$/.test(f)) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } });
 ipcMain.on('touch', (e, k) => habits.touch(String(k || '').slice(0, 24)));
 
 // ---------- weekly evolution: your Mind grows the buddy from your week ----------
@@ -709,6 +1105,7 @@ const WEEK = 7 * 864e5, MAX_TRIES = 3;
 const lab = () => { const L = (settings.costumeLab ||= { lastRun: 0, pending: null, history: [] }); if (L.surprise === undefined) L.surprise = true; return L; };
 const unownedCostumes = () => { const owned = new Set((readJson('pet', {}).costumes || []).map(c => c.costume)); return costumeList().filter(c => !owned.has(c.id) && !c.remakeOf && !c.body); };
 let labWin = null, studio = null, labBusy = false;
+setTimeout(() => { try { const p = lab().pending; if (p?.status === 'drawing' && !labBusy) { lab().pending = { ...p, status: 'failed', error: 'I was restarted while drawing it' }; writeJson('settings', settings); } } catch {} }, 4000);   // a drawing cut short by a restart would otherwise spin forever
 function labWindow(){
   if (labWin && !labWin.isDestroyed()) return Promise.resolve(labWin);
   labWin = new BrowserWindow({ show: false, width: 200, height: 200, webPreferences: { contextIsolation: true, nodeIntegration: false } });
@@ -718,11 +1115,20 @@ async function convertCostume(pngBuf, id, name){
   const w = await labWindow(), src = 'data:image/png;base64,' + pngBuf.toString('base64');
   return w.webContents.executeJavaScript(`convert(${JSON.stringify(src)}, ${JSON.stringify(id)}, ${JSON.stringify(name)})`, true);
 }
-async function drawCostume(outfit){
-  if (IMG_SERVICE() === 'mind') {
-    let ref = null; try { ref = readFileSync(path.join(DIR, 'renderer', 'costumes', 'reference.png')).toString('base64'); } catch {}
-    const attachments = ref ? [{ type: 'image', mimeType: 'image/png', fileName: 'buddy-reference.png', name: 'buddy-reference.png', data: ref, url: 'data:image/png;base64,' + ref }] : null;
-    let r; try { r = await askDrawingMind(E.DRAW_MIND_ID.trim(), costumeDrawMessage(outfit), { timeoutMs: Number(E.DRAW_TIMEOUT_MS || 900000), attachments, onNote: n => log('🎨', n) }); }
+async function drawCostume(outfit, fresh = false){
+  log('🎨 drawing with', IMG_SERVICE() === 'mind' ? `the drawing Mind "${E.DRAW_MIND_ID.trim()}"` : IMG_SERVICE() === 'gemini' ? 'Gemini' : 'OpenAI');
+  if (IMG_SERVICE() === 'mind') return drawWithMind(costumeDrawMessage(outfit), 'buddy-costume-artist', { fresh });
+  return drawWithApi(outfit);
+}
+// a picture from the drawing Mind (painter.buddy), with the reference attached; returns the PNG/JPG bytes
+async function drawWithMind(message, alias = 'buddy-costume-artist', { fresh = false, withRef = true, refFile = 'reference.png', extraRefs = [] } = {}){
+  {
+    if (fresh) message += `\n(Redraw request ${Date.now().toString(36)}: she wants a NEW, different picture than last time.)`;   // otherwise an identical job would hand back the old picture
+    let ref = null; if (withRef) try { ref = readFileSync(path.join(DIR, 'renderer', 'costumes', refFile)).toString('base64'); } catch {}
+    const att = (data, name) => ({ type: 'image', mimeType: 'image/png', fileName: name, name, data, url: 'data:image/png;base64,' + data });
+    let attachments = ref ? [att(ref, 'buddy-' + refFile)] : null;
+    for (const f of extraRefs) try { (attachments ||= []).push(att(readFileSync(path.join(DIR, 'renderer', 'costumes', f)).toString('base64'), 'example-' + f)); } catch {}
+    let r; try { r = await askDrawingMind(E.DRAW_MIND_ID.trim(), message, { alias, timeoutMs: Number(E.DRAW_TIMEOUT_MS || 900000), attachments, onNote: n => log('🎨', n) }); }
     catch (e) { if (e.raw) log('🎨 drawing Mind raw reply:', e.raw); throw e; }
     if (!r.images.length) { log('🎨 drawing Mind raw reply:', r.raw || ''); throw new Error('the drawing Mind answered without a picture' + (r.text ? ': ' + String(r.text).slice(0, 120) : ' (empty reply)')); }
     for (const u of r.images){
@@ -738,6 +1144,8 @@ async function drawCostume(outfit){
     }
     throw new Error('the drawing Mind\'s picture could not be downloaded');
   }
+}
+async function drawWithApi(outfit){
   const ref = readFileSync(path.join(DIR, 'renderer', 'costumes', '_reference.png'));
   if (IMG_SERVICE() === 'gemini') {
     const model = E.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
@@ -765,10 +1173,10 @@ async function drawCostume(outfit){
 // where a new piece goes on the shared body; whole-body outfits (hoodies, suits, onesies) stay full costumes
 function slotFor(outfit = ''){
   const t = String(outfit).toLowerCase();
-  if (/hoodie|onesie|suit|costume|robe|armou?r|dress|jacket|sweater|kigurumi|mascot|helmet|wings|cape|cloak/.test(t)) return 'full';
+  if (/hoodie|onesie|suit|costume|robe|armou?r|dress|jacket|sweater|kigurumi|mascot|astronaut|space helmet|wings|cape|cloak|\bcoat|puffer|parka|poncho|raincoat|kimono|apron|overalls|\bvest\b|shirt|\btee\b|pajama|pyjama|outfit|uniform|tuxedo|gown|cardigan|blazer|dungarees/.test(t)) return 'full';
   if (/halo/.test(t)) return 'halo';
   if (/bow ?tie|necktie|\btie\b|scarf|necklace|collar|bandana|medal/.test(t)) return 'neck';
-  if (/hat|cap|crown|tiara|beret|beanie|headband|ears|wreath|flower crown|bow\b|helmet|hood|bonnet|turban|horns|antlers|goggles|sunglasses|glasses/.test(t)) return 'head';
+  if (/hat|cap|crown|tiara|beret|beanie|headband|ears|earmuff|wreath|flower|bow\b|helmet|hood|bonnet|turban|horns|antlers|goggles|sunglasses|glasses|monocle|visor|clip|hairpin|feather|propeller|antenna|bandana|headscarf/.test(t)) return 'head';
   return 'full';
 }
 const dataUrlOf = f => { try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } };
@@ -779,32 +1187,96 @@ async function cutLayerFor(brief, conv){
     writeFileSync(path.join(LAB_DIR, brief.id + '-layer.png'), Buffer.from(r.layer.split(',')[1], 'base64')); log('🎨 cut as a layer:', brief.name, slot, r.pixels + 'px'); return { slot }; }
   catch (e) { log('🎨 could not cut a layer, keeping it as a full costume:', e.message); return null; }
 }
+// ---- merch the clean way: painter.buddy dresses our GREEN MANNEQUIN (magenta background). Nothing of the buddy is in the picture,
+// so the cut is just "remove green and magenta": no leftover headband or antennae to double up. Full costumes still use the old way.
+const hatKind = o => { o = String(o || '').toLowerCase(); if (/glasses|goggles|shades|monocle|visor|\bmask\b/.test(o)) return 'eyewear'; if (/crown|tiara|diadem|circlet|wreath|garland/.test(o)) return 'crown'; if (/party|\bcone\b|birthday|dunce/.test(o)) return 'cone'; if (/wizard|witch|top hat|sombrero|cowboy|stetson|fedora|\bchef|toque blanche|pirate|tricorn|sun ?hat|straw hat/.test(o)) return 'tall'; if (/beanie|bobble|toque|beret|\bcap\b|bonnet|\bhood\b|bucket hat|\bknit|balaclava|turban|\bhat\b|helmet|bandana|headscarf/.test(o)) return 'soft'; return 'accent'; };
+const MANNEQUIN = () => path.join(DIR, 'renderer', 'costumes', 'mannequin.png');
+const WHERE = { head: 'It goes ON THE HEAD like a real hat or head accessory: it sits on top of the ball and may cover part of the headband and the antennae.',
+  halo: 'It floats just above the top of the ball.', neck: 'It goes at the bottom front of the ball, just above the microphone, like something worn at the neck.' };
+// where things are on the mannequin picture (1024 x 1024), so the item comes back at the right size, place, angle and curve
+const M_PX = v => Math.round((v / 1.5625 + 192 - 96) * 1024 / 704);          // a face point of the base body -> mannequin picture
+function mannequinGeometry(slot, outfit){
+  const b = costumeList().find(c => c.id === 'base') || {}, pt = c => c ? `x ${M_PX(c[0])}, y ${M_PX(c[1])}` : null, eL = pt(b.L?.c), eR = pt(b.R?.c), mo = pt(b.mouth);
+  const lines = ['The picture is 1024 x 1024. The head is a ball centred at about x 523, y 503, radius about 245 px (its top is at y 258).',
+    'Camera: straight on, very slightly from above. The head is turned a little so its face looks slightly to the viewer\'s left; the three antennae stick out at the upper right; the big ear cup is on the right.',
+    'The headband runs over the top of the ball from the left ear cup to the right one; its highest point is at about x 515, y 195.',
+    eL && eR ? `The face is not drawn, but the eyes belong at about ${eL} and ${eR}${mo ? `, the mouth at about ${mo}` : ''}. Leave the face area free unless the item is eyewear.` : ''];
+  const eyewear = hatKind(outfit) === 'eyewear';
+  if (eyewear) lines.push('SIZE AND CURVE: eyewear spans both eye positions, about 330-380 px wide in total. It wraps around the ball: the lens on the right looks slightly bigger and nearer, the arms run back and disappear under the ear cups.');
+  else if (slot === 'neck') lines.push('SIZE AND PLACE: about 120-170 px wide, centred near x 480, y 700, just above the microphone foam, sitting flat against the curve of the ball.');
+  else if (slot === 'halo') lines.push('SIZE AND PLACE: about 260-320 px wide, floating 30-60 px above the headband, tilted like the headband.');
+  else { const k = hatKind(outfit) === 'eyewear' ? 'soft' : hatKind(outfit);
+    lines.push({
+      soft: 'SIZE: a soft hat (beanie, bobble hat, beret, cap) is WIDE: from about x 245 to x 810, so about 540-560 px across. It is wider than the ball because it goes OVER the headband and covers it.',
+      crown: 'SIZE: a crown is about 455 px across, from about x 312 to x 768.',
+      tall: 'SIZE: a tall hat (wizard, witch, top hat) has a brim about 585 px across, from about x 234 to x 818; the top may rise to about y 30.',
+      cone: 'SIZE: a party cone is about 290 px across at its base, sitting toward the upper right of the head (base centre near x 600, y 268), tilted with the head.',
+      accent: 'SIZE: this is an ACCENT, not a hat (ears, horns, a bow, a clip, a flower, a propeller…). It does not cover the head. Overall about 150-350 px across, attached to the headband or the top of the ball like the real thing would be.' }[k],
+    { soft: 'PLACE AND CURVE: the hat is pulled DOWN onto the head and tilted with it, never a flat band sitting on top. Its lower edge is a strong curve, not a straight line: about y 430 at x 245 (left side), rising to y 320-330 across the middle (x 400-520), then dropping on the right: y 380 at x 640, y 435 at x 720, y 495 at x 800, where it covers the top of the right ear cup. The top of the hat (not counting a pompom) is at about y 110-130.',
+      crown: 'PLACE: the crown\'s lower band sits at about y 240 in the middle (around x 540), resting on the headband.',
+      tall: 'PLACE: the brim crosses the front of the head at about y 340 in the middle (around x 525).',
+      cone: 'PLACE: the base of the cone sits on top of the headband, not lower.',
+      accent: 'PLACE: on the top half of the head (above y 330), following the tilt of the headband. If it comes in a pair (ears, horns), place them left and right of the headband\'s highest point (around x 400 and x 640), the far one slightly smaller.' }[k],
+    'Between x 320 and x 620 (in front of the face) the lower edge NEVER goes below y 380, so the eyes (about y 440-570) stay fully visible.',
+    'A second picture is attached when there is one: EXAMPLE OF A CORRECT FIT, a hat she approved. Match its size, angle, how low it sits and how its lower edge curves. Draw your own item, not that one, and ignore the little burst marks in it.',
+    'CURVE: the lower edge follows the round ball like a real hat pulled onto a head: lower at the sides, the far side hidden behind the ball. It covers the top of the headband and may hide the top antenna.'); }
+  return lines.filter(Boolean).join('\n');
+}
+const mannequinMessage = (outfit, slot) => `[drawing job, not a chat] The attached picture is our GREEN MANNEQUIN on a MAGENTA background. Draw ONE item on it: ${outfit}.
+${/glasses|goggles|shades|mask|monocle|visor/i.test(outfit) ? 'It is eyewear, worn over the eyes at the front of the ball.' : (WHERE[slot] || WHERE.head)}
+${mannequinGeometry(slot, outfit)}${/glasses|goggles|shades|mask|monocle/i.test(outfit) ? ' It is eyewear: put it across the front of the ball where eyes would be, with the arms going back to the ear cups.' : ''}
+Rules, all of them matter:
+1. Keep the mannequin exactly as attached: same size, same position, same angle. Every part of it stays chroma green (#00FF00 and its darker shades): the ball, the headset, the microphone, the antennae. No face, no other colours on it.
+2. Keep the background flat magenta #FF00FF, edge to edge.
+3. Draw ONLY the item, in our glossy 3D toy style with soft studio light. No sparkles, motion lines, confetti, text, shadows on the background, or second objects.
+4. The item itself must have no pure green and no magenta in it.
+5. Square picture. Attach the finished image to your reply.`;
+async function mannequinCandidate(brief, slot){
+  const base = costumeList().find(c => c.id === 'base'); if (!base) throw new Error('no base body');
+  const fk = hatKind(brief.outfit), ex = slot === 'head' && /soft|crown|tall|cone/.test(fk) ? ['fit-' + fk + '.png'] : [];   // no example for eyewear and accents: none approved yet
+  const buf = await drawWithMind(mannequinMessage(brief.outfit, slot), 'buddy-costume-artist', { fresh: !!brief.fresh, refFile: 'mannequin.png', extraRefs: ex });
+  writeFileSync(path.join(LAB_DIR, brief.id + '-raw.png'), buf);
+  const w = await labWindow(), raw = 'data:image/png;base64,' + buf.toString('base64');
+  const r = await w.webContents.executeJavaScript(`cutMannequin(...${JSON.stringify([raw, dataUrlOf(base.file), slot, brief.outfit])})`, true);
+  writeFileSync(path.join(LAB_DIR, brief.id + '-layer.png'), Buffer.from(r.layer.split(',')[1], 'base64'));
+  log('🎨 cut from the green mannequin:', brief.name, slot, r.pixels + 'px', 'scale', r.scale, r.fit ? '| ' + r.fit : '');
+  const { id, file, name, hsMask, remakeOf, made, series, why, ...spec } = base;        // same face and body as the base: it IS the base, wearing the item
+  return { sprite: r.sprite, spec, hsMask: null, fit: 1, layer: { slot, top: true } };
+}
 async function makeCandidate(brief, pngBuf){
   const L = lab(); L.pending = { ...brief, tries: (L.pending?.id === brief.id ? L.pending.tries : 0) + (pngBuf ? 0 : 1), status: 'drawing', t: Date.now() }; writeJson('settings', settings); toStudio();
   let buf = pngBuf, conv = null;
+  { const slot0 = slotFor(brief.outfit);
+    if (!pngBuf && slot0 !== 'full' && IMG_SERVICE() === 'mind' && existsSync(MANNEQUIN())) {
+      try { conv = await mannequinCandidate(brief, slot0); } catch (e) {
+        if (/in time/.test(e.message)) { log('🎨 painter.buddy is still drawing it; press "Draw it again" in a few minutes to collect the picture'); throw new Error('painter.buddy is still drawing. Press "Draw it again" in a few minutes to collect it.'); }
+        log('🎨 the green-mannequin way did not work (' + e.message + '), drawing it the classic way'); conv = null; } } }
   for (let attempt = 0; attempt < 2 && !conv; attempt++){
-    if (!pngBuf) buf = await drawCostume(brief.outfit);
+    if (!pngBuf) buf = await drawCostume(brief.outfit, !!brief.fresh);
     writeFileSync(path.join(LAB_DIR, brief.id + '-raw.png'), buf);
     try { conv = await convertCostume(buf, brief.id, brief.name); } catch (e) { log('🎨 costume lab could not line it up:', e.message); if (pngBuf) throw e; }
   }
   if (!conv) throw new Error('the drawing came out without a clear face twice');
   writeFileSync(path.join(LAB_DIR, brief.id + '.png'), Buffer.from(conv.sprite.split(',')[1], 'base64'));
   if (conv.hsMask) writeFileSync(path.join(LAB_DIR, brief.id + '-hs.png'), Buffer.from(conv.hsMask.split(',')[1], 'base64'));
-  const layer = await cutLayerFor(brief, conv);
+  const layer = conv.layer || await cutLayerFor(brief, conv);
   L.pending = { ...L.pending, status: 'ready', spec: conv.spec, fit: conv.fit, peeked: false, layer }; writeJson('settings', settings);
   log('🎨 costume ready for her check:', brief.name, '|', brief.why); toStudio();
   toUI('studio-offer', { name: lab().surprise && !pngBuf ? null : brief.name, mine: !!pngBuf });
 }
-async function designCostume({ manual = false } = {}){
+async function designCostume({ manual = false, want = '' } = {}){
   if (labBusy) return; const L = lab();
   if (!manual) { if (L.pending || Date.now() - (L.lastRun || 0) < WEEK || unownedCostumes().length >= 2) return; }
   if (!IMG_KEY()) { if (manual) toStudio({ note: 'Add OPENAI_IMAGE_KEY to the .env file so I can draw costumes. Meanwhile you can load a picture you made yourself.' }); return; }
   labBusy = true; L.lastRun = Date.now(); writeJson('settings', settings);
   try {
     const lately = habits.summary({ facts: profile.facts, dogName: E.DOG_NAME || settings.dogName || '' });
-    const brief = parseCostumeBrief(await ask('costume', costumeBriefPrompt({ lately, have: costumeList().map(c => c.name), history: L.history })));
+    // she asked for one specific thing: no brief from the Mind, draw exactly that
+    const asked = want && want.length >= 3 ? (() => { const nm = want.replace(/^(an?|the|some)\s+/i, '').split(/\s+/).slice(0, 4).join(' '), name = nm.charAt(0).toUpperCase() + nm.slice(1);
+      return { id: (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'item') + '-' + Math.random().toString(36).slice(2, 5), name: name.slice(0, 28), series: 'Made By Me', why: 'You asked me for it', outfit: want }; })() : null;
+    const brief = asked || parseCostumeBrief(await ask('costume', costumeBriefPrompt({ lately, have: costumeList().map(c => c.name), history: L.history })));
     if (!brief) throw new Error('the Mind\'s costume brief was not usable');
-    log('🎨 the Mind designed a costume:', brief.name, '—', brief.outfit);
+    log(asked ? '🎨 she asked for:' : '🎨 the Mind designed a costume:', brief.name, '—', brief.outfit);
     await makeCandidate(brief);
   } catch (e) { log('🎨 costume design failed:', e.message); if (L.pending?.status === 'drawing') L.pending = { ...L.pending, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); }
   finally { labBusy = false; }
@@ -820,7 +1292,7 @@ function approveCostume(){
     const ld = path.join(DIR, 'renderer', 'layers'); mkdirSync(ld, { recursive: true });
     writeFileSync(path.join(ld, p.id + '.png'), readFileSync(path.join(LAB_DIR, p.id + '-layer.png')));
     const lp = path.join(ld, 'layers.json'); let lm = {}; try { lm = JSON.parse(readFileSync(lp, 'utf8')); } catch {}
-    lm[p.id] = { id: p.id, name: p.name, slot: p.layer.slot, file: `layers/${p.id}.png`, from: p.id, ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) };
+    lm[p.id] = { id: p.id, name: p.name, slot: p.layer.slot, file: `layers/${p.id}.png`, from: p.id, ...(p.layer.top ? { top: true } : {}), ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) };
     writeFileSync(lp, JSON.stringify(lm, null, 1));
   } catch (e) { log('🎨 layer save failed:', e.message); }
   L.history = [...(L.history || []), { name: p.name, decision: 'approved', secret: L.surprise && !p.peeked && p.series !== 'Made By Me' && !p.remakeOf, ...(p.remakeOf ? { remake: true } : {}) }].slice(-12); L.pending = null; writeJson('settings', settings);
@@ -831,7 +1303,7 @@ function approveCostume(){
 }
 function skipCostume(){ const L = lab(), p = L.pending; if (!p) return; L.history = [...(L.history || []), { name: p.name, decision: 'declined' }].slice(-12); L.pending = null; writeJson('settings', settings); log('🎨 costume declined:', p.name); toStudio(); }
 async function retryCostume(){ const L = lab(), p = L.pending; if (!p || labBusy || (p.tries || 0) >= MAX_TRIES || !IMG_KEY()) return; labBusy = true;
-  try { await makeCandidate({ id: p.id, name: p.name, series: p.series, why: p.why, outfit: p.outfit, ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }); } catch (e) { log('🎨 retry failed:', e.message); L.pending = { ...L.pending, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); } finally { labBusy = false; } }
+  try { await makeCandidate({ id: p.id, name: p.name, series: p.series, why: p.why, outfit: p.outfit, fresh: p.status === 'ready', ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }); } catch (e) { log('🎨 retry failed:', e.message); L.pending = { ...L.pending, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); } finally { labBusy = false; } }
 async function importCostume(){
   const r = await dialog.showOpenDialog({ title: 'Choose a costume picture of your buddy', filters: [{ name: 'Pictures', extensions: ['png', 'webp', 'jpg', 'jpeg'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return; const name = path.basename(r.filePaths[0]).replace(/\.\w+$/, '').replace(/[_-]+/g, ' ').slice(0, 28) || 'My Costume';
@@ -845,7 +1317,7 @@ function studioState(extra = {}){ const L = lab(), p0 = L.pending; let raw = nul
   if (!hide) try { if (p?.status === 'ready') sprite = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '.png')).toString('base64'); } catch {}
   let look = null;                                                 // a layer item: show it on her real buddy, not the drawing Mind's picture
   if (!hide && p?.status === 'ready' && p.layer) try { const b = costumeList().find(c => c.id === 'base');
-    look = { slot: p.layer.slot, face: { L: b.L, R: b.R, mouth: b.mouth }, base: dataUrlOf(b.file), front: dataUrlOf(b.front), cups: dataUrlOf(b.cups), layer: 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64') }; } catch {}
+    look = { slot: p.layer.slot, top: !!p.layer.top, face: { L: b.L, R: b.R, mouth: b.mouth }, base: dataUrlOf(b.file), front: dataUrlOf(b.front), cups: dataUrlOf(b.cups), layer: 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64') }; } catch {}
   return { remakeLeft: remakeQueue().length, remakeBusy, pending: p, raw, sprite, look, surprise: !!L.surprise, service: IMG_SERVICE(), history: (L.history || []).map(h => h.secret && !h.remake && !/^(Flower|Crown|Wizard|Bowtie|Shades|Beanie)$/i.test(h.name) ? { ...h, name: 'Mystery costume' } : h), hasKey: !!IMG_KEY(), busy: labBusy, nextRun: (L.lastRun || 0) + WEEK, left: unownedCostumes().length, maxTries: MAX_TRIES, ...extra }; }
 function toStudio(extra){ if (studio && !studio.isDestroyed()) studio.webContents.send('studio', studioState(extra)); }
 function openStudio(){
@@ -882,16 +1354,16 @@ async function remakeNext(){
   finally { remakeBusy = false; labBusy = false; }
 }
 ipcMain.handle('studio-state', () => studioState());
-ipcMain.on('studio', (e, { op } = {}) => {
+ipcMain.on('studio', (e, { op, want } = {}) => {
   if (op === 'peek') { const p = lab().pending; if (p) { p.peeked = true; writeJson('settings', settings); toStudio(); } }
   if (op === 'surprise-on' || op === 'surprise-off') { lab().surprise = op === 'surprise-on'; writeJson('settings', settings); toStudio(); }
   if (op === 'remake') remakeNext();
   if (op === 'skip-remake') { const p = lab().pending; if (p?.remakeOf) { remakes()[p.remakeOf] = { status: 'kept-old' }; lab().pending = null; writeJson('settings', settings); toStudio(); setTimeout(() => remakeNext(), 800); return; } }
   if (op === 'approve') approveCostume(); if (op === 'skip') skipCostume(); if (op === 'retry') retryCostume(); if (op === 'import') importCostume();
-  if (op === 'design') designCostume({ manual: true }); if (op === 'close') studio?.close(); if (op === 'open') openStudio();
+  if (op === 'design') designCostume({ manual: true, want: String(want || '').trim().slice(0, 200) }); if (op === 'close') studio?.close(); if (op === 'open') openStudio();
   if (op === 'try') { const p = lab().pending; if (p?.spec) { let u = null; try { u = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '.png')).toString('base64'); } catch {} let hu = null; try { hu = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-hs.png')).toString('base64'); } catch {}
     let lu = null; if (p.layer) try { lu = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64'); } catch {}
-    if (u) toUI('try-costume', { ...p.spec, dataUrl: u, ...(hu ? { hsMaskUrl: hu } : { hsMask: undefined }), ...(lu ? { layer: { slot: p.layer.slot, name: p.name }, layerUrl: lu } : {}), ms: 12000 }); } }
+    if (u) toUI('try-costume', { ...p.spec, dataUrl: u, ...(hu ? { hsMaskUrl: hu } : { hsMask: undefined }), ...(lu ? { layer: { slot: p.layer.slot, name: p.name, ...(p.layer.top ? { top: true } : {}) }, layerUrl: lu } : {}), ms: 12000 }); } }
 });
 ipcMain.on('idea-answer', (e, { id, yes }) => { const i = evo.answerIdea(id, yes); if (!i) return; writeIdeas(); log('💡 idea', yes ? 'approved:' : 'skipped:', i.text); });
 ipcMain.handle('arcade-weekly', () => { const q = evo.quest(); return q ? { game: q.game, twist: q.twist, name: q.name } : null; });
@@ -903,6 +1375,7 @@ async function dreamNow(){
 }
 function goSleep(at, manual = false, doze = false){ if (sleeping) return; sleeping = true; manualNap = manual || doze; dozing = doze; sleptAt = at; toUI('sleep', { doze }); setTimeout(() => sleeping && newDream(), 4000); log(doze ? 'dozing (nothing to do)' : manual ? 'napping (you asked)' : 'napping'); }
 async function wakeUp(welcome = true){
+  setTimeout(() => sendWx(true), 2500);
   if (!sleeping) return; sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now();
   const away = (Date.now() - sleptAt) / 60000; focusSince = Date.now(); lastStretch = Date.now();
   toUI('wake'); log(`awake after ${away.toFixed(1)} min`);
@@ -926,27 +1399,73 @@ ipcMain.on('wake-me', () => wakeUp(false));
 
 async function tick(){
   const idle = powerMonitor.getSystemIdleTime();
-  if (!sleeping && idle >= IDLE_MIN * 60) goSleep(Date.now() - idle * 1000);
+  if (!sleeping && idle >= IDLE_MIN * 60 && !uiStatus.presenting) goSleep(Date.now() - idle * 1000);
   else if (sleeping && manualNap && idle >= IDLE_MIN * 60) { manualNap = false; if (dozing) { dozing = false; sleptAt = Date.now() - idle * 1000; } }   // you really went away: wake normally (with a welcome back) when you return
-  else if (!sleeping && DOZE_MIN > 0 && settings.doze !== false && idle < 60 && Date.now() - (uiStatus.touched || 0) > DOZE_MIN * 60_000 &&
-    !uiStatus.busy && !uiStatus.game && !uiStatus.inCall && !fixing && Date.now() - lastSaid > DOZE_MIN * 60_000) goSleep(Date.now(), false, true);
+  else if (!sleeping && DOZE_MIN > 0 && settings.doze !== false && idle < 60 && Date.now() - (uiStatus.touched || 0) > DOZE_MIN * (deepFocus.on ? 4 : 1) * 60_000 &&
+    !uiStatus.busy && !uiStatus.game && !uiStatus.presenting && !uiStatus.inCall && !fixing && Date.now() - lastSaid > DOZE_MIN * 60_000) goSleep(Date.now(), false, true);
   else if (sleeping && !manualNap && idle < 3 && powerMonitor.getSystemIdleState(60) === 'active') wakeUp(true);
   if (!sleeping){
     const w = await winwatch.win();
     if (w?.title) { const changed = !current || current.app !== w.app || current.title !== w.title; current = w; timeline.record(w); if (!timeline.paused() && idle < 60) habits.app(w.app, w.title, 5);
       if (changed && !timeline.paused()) toUI('activity', { app: w.app, title: w.title.slice(0, 160), activeMin: Math.round((Date.now() - focusSince) / 60000) }); }
     // fun nudge after a long focus stretch (not in quiet mode)
-    if (!quiet && Date.now() - lastStretch > 100 * 60_000 && idle < 60){ lastStretch = Date.now();
+    { const f = deepFocus.update({ idle, app: current?.app || '', title: current?.title || '' });
+      if (f.changed) { uiStatus.deepFocus = f.on; toUI('focus-mode', f.on); log(f.on ? '🧘 she is focused: no interruptions, sipping coffee quietly' : '🧘 focus over'); } }
+    if (!quiet && !deepFocus.on && Date.now() - lastStretch > 100 * 60_000 && idle < 60){ lastStretch = Date.now();
       toUI('say', { text: ['You\'ve been at it for over an hour and a half! Stretch break? I\'ll stretch with you.', 'Hydration check! When did you last drink some water?', 'Shoulders down, deep breath… okay, back to being awesome.'][Math.floor(Math.random() * 3)], mood: 'happy', action: 'dance' }); }
     initiative.tick({ idle, win: timeline.paused() ? null : current }).catch(e => log('initiative tick failed:', e.message));
-    { const h = new Date().getHours(); if (idle < 30 && h >= 10 && h < 20 && !uiStatus.inCall && !uiStatus.game && !uiStatus.busy && !fixing && evo.due()) runEvolution(); }
+    { const h = new Date().getHours(); if (idle < 30 && h >= 10 && h < 20 && !deepFocus.on && !uiStatus.inCall && !uiStatus.game && !uiStatus.busy && !fixing && evo.due()) runEvolution(); }
   }
-  for (const r of reminders.due()){
-    reminders.done(r.id); if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
-    toUI('alert', { kind: 'reminder', id: r.id, text: r.text, say: `Hey! Reminder: ${r.text}` });
-  }
+  if (!uiStatus.presenting) for (const r of reminders.due()) fireReminder(r);          // held until the show is over
+  if (Date.now() - meetSync.last > (meetSync.ok ? 60 : 20) * 60_000 && !sleeping) syncMeetings(false);
 }
 ipcMain.on('snooze', (e, { id, minutes }) => reminders.snooze(id, minutes * 60_000));
+
+// ---------- reminders are the buddy's own job ----------
+const deepFocus = createFocus();
+const meetSync = { last: 0, ok: false, busy: false };
+function fireReminder(r){
+  const late = Date.now() - r.at > 30 * 60_000 && r.kind === 'meeting'; reminders.done(r.id); if (late) return;    // a meeting alert from long ago: skip
+  const soft = deepFocus.on && !r.startingNow, loud = !!r.startingNow, mute = !!(uiStatus.game || uiStatus.music) && !loud;   // playing or listening to the radio: bubble with buttons only
+  if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
+  if (r.kind !== 'meeting' && /\b(rundown|agenda|meetings? today|today'?s meetings|jadwal)\b/i.test(r.text)) { meetingRundown(r, soft); return; }
+  const say = r.say || (soft ? `Psst. Reminder: ${r.text}.` : `Hey! Reminder: ${r.text}.`);
+  toUI('alert', { kind: r.kind === 'meeting' ? 'meeting' : 'reminder', id: r.id, text: r.text, say: soft && r.kind === 'meeting' ? `Psst. ${r.text} in about 10 minutes.` : say, soft: soft || mute, mute, startingNow: loud, repeat: r.repeat || null });
+  log('⏰', soft ? 'softly reminded:' : 'reminded:', r.text);
+}
+async function meetingRundown(r, soft){
+  let text = ''; try { text = (await ask('schedule', scheduleQuestion())) || ''; } catch {}
+  const { access, list } = parseSchedule(text); addMeetings(list);
+  const say = !access ? `Reminder: ${r.text}. I couldn't peek at your calendar this time.` : !list.length ? 'Morning rundown: no more meetings today. Clear skies!'
+    : `Today's meetings: ${list.slice(0, 5).map(m => `${m.title} at ${fmtTime(m.at)}`).join(', ')}.`;
+  toUI('alert', { kind: 'reminder', id: r.id, text: r.text, say: soft ? 'Psst. ' + say : say, soft, repeat: r.repeat || null });
+}
+function addMeetings(list){ let n = 0; for (const m of list) for (const x of meetingReminders(m, ALERT_MIN)) if (reminders.add(x.at, x.text, { key: x.key, kind: 'meeting', say: x.say, startingNow: !!x.startingNow })) n++; return n; }
+async function syncMeetings(manual = false){
+  if (meetSync.busy || provider() === 'mock') return; meetSync.busy = true; meetSync.last = Date.now();
+  try {
+    const h = new Date().getHours(); if (!manual && (h < 7 || h > 20)) return;
+    const reply = await ask('schedule', scheduleQuestion());
+    const { access, list } = parseSchedule(reply || ''); meetSync.ok = access;
+    const n = addMeetings(list); log('📅 meeting check:', access ? `${list.length} meeting(s) left today, ${n} new alert(s)` : 'PuppetMind could not see the calendar');
+    if (manual) toUI('say', { text: !access ? "I couldn't see your calendar just now. Is PuppetMind's Google skill still connected?" : list.length ? `Got it! ${list.length} meeting${list.length > 1 ? 's' : ''} left today. I'll ping you ${ALERT_MIN} minutes before each one.` : 'No more meetings today. Enjoy the quiet!', mood: access ? 'happy' : 'worried', action: access ? 'ok' : 'shrug', silent: true });
+  } catch (e) { log('📅 meeting check failed:', e.message); }
+  finally { meetSync.busy = false; }
+}
+// the Mind said "I'll remind you" but sent no tag: the buddy makes it real
+async function keepPromise(userText, replyText){
+  if (aboutMeetings(userText + ' ' + replyText) && /\b(each|every|all|before|sebelum)\b.*\b(meeting|rapat)|\bmeetings?\b.*\b(before|sebelum|alert|remind)/i.test(userText + ' ' + replyText)) {
+    syncMeetings(true); return; }                                                           // "remind me before my meetings" = the meeting alerts
+  try {
+    const fix = await ask('buddy', `[reminder fix, not a chat — no mood tags] In your last reply you told the user you would remind them, but you sent no reminder tag, so nothing was scheduled. ` +
+      `Reply ONLY with the reminder tag(s), nothing else: [remind:YYYY-MM-DDTHH:MM|what] in their local time (now ${new Date().toString().slice(0, 24)}), add |daily, |weekdays or |weekly at the end if it repeats. If no time was agreed, reply NONE.\nThe user said: ${userText.slice(0, 400)}\nYou said: ${replyText.slice(0, 400)}`);
+    const tags = [...String(fix || '').matchAll(/\[remind:([^\]]+)\]/gi)];
+    for (const [, v] of tags){ const { when, text, repeat } = splitRemind(v); const at = new Date(when); if (!text || isNaN(at)) continue;
+      reminders.add(at, text, repeat ? { repeat } : {}); log('⏰ kept the Mind\'s promise:', text, at.toISOString(), repeat || '');
+      toUI('reminder-set', { note: setNote(at, repeat), text }); }
+    if (!tags.length) toUI('say', { text: 'Wait, I said I\'d remind you but I don\'t have a time! When should I ping you?', mood: 'confused', action: 'think', silent: true });
+  } catch (e) { log('⏰ promise fix failed:', e.message); }
+}
 
 // ---------- meeting alerts ----------
 const alerted = new Set();
