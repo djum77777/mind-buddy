@@ -666,8 +666,11 @@ function wearing(){
 const currentHeadset = () => (peek && peek.headset) ? peek.headset : (P.headsets || []).find(h => h.id === P.headset) || null;
 function drawBack(cx, t, R){ if (wearing() === 'flower') { /* drawn in front */ } }
 function drawFront(cx, t, R){
-  if (wornArt()) return;                                         // a costume or a redrawn item is a full look: the old drawn hats wait
   const w = wearing(), ey = -R * .12, gap = R * .27;
+  // a weekly-evolution outfit with no drawn layer yet: show the simple drawn version on top until painter.buddy's layer is approved
+  if (wornArt() && w && String(w).startsWith('evo:') && !layerOf(w)) { const o = (peek && peek.outfit.id === w) ? peek.outfit : (P.evo || []).find(x => x.id === w);
+    if (o) { cx.save(); drawEvo(cx, t, R, o, ey); cx.restore(); } return; }
+  if (wornArt()) return;                                         // a costume or a redrawn item is a full look: the old drawn hats wait
   cx.save();
   if (w && String(w).startsWith('evo:')) { const o = (peek && peek.outfit.id === w) ? peek.outfit : (P.evo || []).find(x => x.id === w); if (o) drawEvo(cx, t, R, o, ey); }
   if (w === 'shades' && !S.asleep) {                                   // sunglasses over the real eye positions

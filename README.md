@@ -231,8 +231,33 @@ Right-click opens a short menu with sections (Play & fun, My look, Music, Presen
 
 ## How new merch is drawn (the green mannequin)
 
+Hoodies are one picture: painter.buddy gets `renderer/costumes/hoodie-base-noface.png` (our buddy in a plain hoodie, no face, on magenta) and draws the requested hoodie the same way. The app removes the magenta, lines the picture up with our real buddy so the size never changes, finds the headset so the headset colour still applies, and adds the live face. Wings, halos and capes still use the green mannequin.
+
+
 Hats, crowns, glasses, bow ties and other accessories are layers on the one shared body. To get a clean layer, the drawing Mind (painter.buddy) receives `renderer/costumes/mannequin.png`: our buddy's shape in chroma green on a magenta background, and draws only the item on it. The app removes everything green and magenta; what is left is the item, lined up with the real body. Nothing of the buddy is in the drawing, so no leftover headband or antennae can show up twice. Green items are not supported this way yet. Full costumes (onesies, suits) still use the classic full-picture way.
 
 ## Research projections
 
 Ask for something to look up ("find flights KUL to JKT, 4-6 Dec, under 200 USD", "cari hotel di Bali di bawah 80 USD") and the buddy hands the job to a separate research Mind (`RESEARCH_MIND_ID=search.buddy` in `.env`, with web search). PuppetMind is not asked to research. The results are projected as a live page next to the buddy: cards with prices and details, sort and filter buttons, follow-up questions (they send a new job and refresh the page), Open the site, Save, and Remind me. Nothing is booked or paid for you. The last results stay under Research in the menu. The research Mind's instructions are in `research-mind-instructions.md`.
+
+## Listening and replies 🎧
+
+Press the orange mic and a Listening chip appears under the buddy; it changes to "Hearing you…" while you talk. After the buddy answers it keeps listening for 5 seconds ("Your turn… 5s") so you can just reply, and goes back to standby when you stay quiet. Only one recording runs at a time. Replies are punchy and sassy: one or two short sentences, longer only when you ask how or why.
+
+## Kisses 💋
+
+Say "give me a kiss" for a shy little blow kiss with a soft sound, or ask for a big kiss and the buddy zooms up to fill the screen with a loud MUACCHHH.
+
+## What the presentation studio offers
+
+The studio finds what's new by itself: every feature has a section in this README, so it lists the sections that are new or changed since your last slide refresh, plus your git commit messages (a long message is split at its commas). Commit lines that repeat a README feature are left out. Keep a short section here for every new feature and it will show up in the studio.
+
+## Memory in Google Drive (use the buddy on more than one PC)
+
+Menu › Settings › Memory › **Keep my memory in Google Drive…** moves the buddy's memory into a private folder in your own Google Drive (My Drive › Minds Buddy), through Google Drive for desktop. Every PC set up the same way shares one memory: what it knows about you, habits and timeline, level and wardrobe, saved live pages, reminders, weekly outfits, studio drawings and arcade levels.
+
+- Your Minds (PuppetMind, search.buddy, painter.buddy, showoff.mind) already live on the Minds server, so the same `.env` on any PC talks to the same Minds and the same chats.
+- One PC is awake with the memory at a time. If the buddy is running on your other PC, this one runs on a read-only copy and asks "Wake me up here?". The other PC saves, steps aside, and this one waits until Google Drive has delivered those exact files.
+- Stays on each PC: window positions and size (`local.json`), the log, and the Google sign-in (locked to that Windows account).
+- No slower: Drive keeps a normal folder on your disk and syncs in the background; the buddy reads its memory from disk once at start. The Minds never touch the folder.
+- Before switching, a copy of this PC's memory is kept in `%APPDATA%\minds-buddy\before-drive-<date>`. "Stop syncing" copies the latest memory back to this PC.

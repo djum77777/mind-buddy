@@ -4,6 +4,13 @@
 (() => {
 'use strict';
 const A = window.arcade || mockArcade();
+// levels and the game diary live with the buddy's memory (so they follow her to another PC); moved once from the old browser storage
+// loaded without blocking: if the buddy doesn't answer within 1.5 s, the old browser storage is used and the game still opens
+let STORE = localStorage;
+const STORE_READY = (async () => { if (!A.store?.load) return; try { const data = await Promise.race([A.store.load(), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1500))]) || {};
+    const mem = { getItem: k => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); A.store.set(k, String(v)); } };
+    try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^arcade\./.test(k) && !(k in data)) mem.setItem(k, localStorage.getItem(k)); } } catch (_) {}
+    STORE = mem; } catch (e) { A.log?.('levels from the browser storage this time (' + e.message + ')'); } })();
 const cv = document.getElementById('g'), out = cv.getContext('2d');
 const menuEl = document.getElementById('menu'), overEl = document.getElementById('over');
 const WW = 760, HH = 540, PAD = 20, W = 720, H = 500;            // window, and the projected surface inside it
@@ -136,7 +143,7 @@ function say(text, secs = 2.8, x, y){ if (text) { taunt = { text, until: now() +
 // ---------- live commentary: the buddy talks during the match (spoken, spaced out so it never piles up) ----------
 const CHAT = { lastVoice: 0, lastLine: 0, lead: 0, final: false, gap: 0 };
 function talkLive(text, force = false){ const t = now(); CHAT.lastLine = t;
-  if (!force && t - CHAT.lastVoice < 4) return; if (voiceEl && !voiceEl.paused && !voiceEl.ended) return;
+  if (!force && t - CHAT.lastVoice < 4) return; if (voiceEl && !voiceEl.paused && !voiceEl.ended && t - (voiceEl._at || 0) < 8) { A.log?.('still speaking, skipped: ' + String(text).slice(0, 30)); return; }   // a clip that never finished can't block the trash talk forever
   CHAT.lastVoice = t; voice(text, 'excited'); }
 function chat(lines){ const line = typeof lines === 'string' ? lines : (mindLines.hype.length && Math.random() < .4 ? pick(mindLines.hype) : pick(lines)); say(line, 2.6, W / 2, 150); }
 const num = v => typeof v === 'number' ? v : (String(v).match(/♥/g) || []).length;
@@ -184,9 +191,11 @@ const AD = window.ArcadeDesign;
 let voiceEl = null;
 async function voice(text, mood = 'excited'){
   if (DEMO) return;
-  const t = String(text || '').replace(/^["“']|["”']$/g, '').trim(); if (!t || t.length > 140 || !A.tts) return;
-  try { const bytes = await A.tts(t, mood); if (!bytes || !bytes.byteLength) return;
-    voiceEl?.pause(); voiceEl = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))); voiceEl.volume = .95; await voiceEl.play(); } catch (_) {}
+  const t = String(text || '').replace(/^["“']|["”']$/g, '').trim(); if (!t || t.length > 140 || !A.tts) { A.log?.('not spoken (' + (!t ? 'empty' : !A.tts ? 'no voice link' : 'too long') + '): ' + t.slice(0, 30)); return; }
+  A.log?.('speaking: ' + t.slice(0, 40));
+  try { const bytes = await A.tts(t, mood); if (!bytes || !bytes.byteLength) { A.log?.('no voice for: ' + t.slice(0, 40)); return; }
+    voiceEl?.pause(); const el = voiceEl = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))); el._at = now(); el.volume = .95; await el.play(); A.log?.('played: ' + t.slice(0, 30)); }
+  catch (e) { A.log?.('voice failed: ' + (e?.message || e)); try { voiceEl?.pause(); } catch (_) {} voiceEl = null; }
 }
 async function mindPre(gameName, summary){
   const r = await withTimeout(A.ask(`[game helper, not a chat] We're about to play "${LABEL[gameName]}". The computer plays your side; you are the trash-talking star AND the level designer.\n` +
@@ -204,8 +213,8 @@ function mindPost(gameName, res){
     `React in ONE short spoken line, max 16 words: ${res.won ? 'a good sport, maybe demand a rematch' : 'playful bragging but kind'}.`).then(r => r?.text || null).catch(() => null), 20000);
 }
 const lvKey = n => 'arcade.lv.' + n;
-const getLv = n => { try { return clamp(Number(localStorage.getItem(lvKey(n))) || 2, 1, 5); } catch { return 2; } };
-const setLv = (n, v) => { try { localStorage.setItem(lvKey(n), String(clamp(v, 1, 5))); } catch (_) {} };
+const getLv = n => { try { return clamp(Number(STORE.getItem(lvKey(n))) || 2, 1, 5); } catch { return 2; } };
+const setLv = (n, v) => { try { STORE.setItem(lvKey(n), String(clamp(v, 1, 5))); } catch (_) {} };
 
 // =====================================================================
 // 🫧 BUBBLE POP BATTLE — a bioluminescent ocean
@@ -605,8 +614,9 @@ function designHTML(d, waiting, note = ''){
     (d.habit ? `<div class="dz-habit">“${esc(d.habit)}”</div>` : '') + (d.why ? `<div class="dz-why">${esc(d.why)}</div>` : '') + (chips ? `<div class="dz-knobs">${chips}</div>` : '');
 }
 async function startGame(name){
+  await STORE_READY;
   gameName = name; lv = getLv(name); overEl.classList.add('hidden'); menuEl.classList.remove('hidden'); phase = 'intro'; game = null;
-  const diary = AD.load(localStorage), summary = AD.summarize(name, diary, { lv });
+  const diary = AD.load(STORE), summary = AD.summarize(name, diary, { lv });
   design = AD.autoDesign(name, diary);
   // this week's evolution quest: the Mind's twist for this game, and winning it earns the new outfit
   const weekly = await withTimeout(Promise.resolve(A.weekly?.()).catch(() => null), 800);
@@ -637,7 +647,7 @@ async function finish(res){
   if (won) for (let i = 0; i < 7; i++) setTimeout(() => { const x = rnd(120, W - 120), y = rnd(100, 300), c = pick(['#ffe08a', '#ff7ad9', '#5fd4ff', '#9dffcf']); burst(x, y, c, 40, 320); ring(x, y, c, 120, 3); }, i * 200);
   setLv(gameName, lv + (won ? 1 : tie ? 0 : -1));
   const result = { game: gameName, won, tie, score: res.score, level: lv, design: design?.name, weekly: !!design?.weekly };
-  AD.save(localStorage, AD.record(AD.load(localStorage), { game: gameName, won, tie, you: res.you, bud: res.bud, lv, dur: now() - startedAt, stats: res.stats, design }));
+  AD.save(STORE, AD.record(AD.load(STORE), { game: gameName, won, tie, you: res.you, bud: res.bud, lv, dur: now() - startedAt, stats: res.stats, design }));
   A.result?.(result);
   overEl.classList.remove('hidden');
   overEl.innerHTML = `<div class="card"><div class="sub">${LABEL[gameName]} · ${esc(design?.name || 'level ' + lv)}</div><h1>${won ? 'You win' : tie ? 'Tie' : esc(NAME) + ' wins'}</h1><p>${esc(res.score)}</p><p class="taunt" id="react">…</p>

@@ -432,5 +432,201 @@
   "series": "Made By Me",
   "why": "You asked me for it",
   "made": "mind"
+ },
+ "remake-teddy": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "hsMask": "costumes/remake-teddy-hs.png",
+  "name": "Teddy Hoodie",
+  "series": "Wardrobe remake",
+  "why": "your Teddy Hoodie, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "teddy"
+ },
+ "remake-dino": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "hsMask": "costumes/remake-dino-hs.png",
+  "name": "Dino Hoodie",
+  "series": "Wardrobe remake",
+  "why": "your Dino Hoodie, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "dino"
+ },
+ "remake-angel": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Little Angel",
+  "series": "Wardrobe remake",
+  "why": "your Little Angel, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "angel"
+ },
+ "remake-astronaut": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "hsMask": "costumes/remake-astronaut-hs.png",
+  "name": "Space Explorer",
+  "series": "Wardrobe remake",
+  "why": "your Space Explorer, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "astronaut"
  }
 }

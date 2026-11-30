@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { slidesPrompt, parseSlides, mergeSlides, commitCandidates, FEATURES } from '../lib/showoff.js';
+import { readmeCandidates, dropRepeats, slidesPrompt, parseSlides, mergeSlides, commitCandidates, FEATURES } from '../lib/showoff.js';
 import { presentationScript } from '../lib/presentation.js';
 const ok = (n, m) => console.log(`  ✓ ${n}. ${m}`);
 const p = slidesPrompt({ current: [{ id: 'hello', title: 'Hi' }], picked: [FEATURES[0]], name: 'Mariana' });
@@ -62,3 +62,11 @@ assert.equal(parseRevision('{"title":"Three","cards":[{"name":"A","role":"a"},{"
 assert.equal(parseRevision('{"title":"T","cards":[{"name":"A"}]}', brain).cards, undefined);
 ok(10, 'layouts decide the pictures; cards can be added and edited; each named thing has one library icon; revisions can change the cards');
 console.log('\nAll 10 presentation studio checks passed.');
+
+{ const old = '## Start\nhow\n## Weather\nold text\n## Arcade\nsame';
+  const cur = '## Start\nhow 2\n## Weather\nnew text\n## Arcade\nsame\n## Research 🔎\nfind flights';
+  const c = readmeCandidates(old, cur);
+  assert.deepEqual(c.map(x => x.name), ['Research', 'Weather'], 'new and changed README sections, newest first, setup sections skipped');
+  assert.equal(c[0].src, 'new'); assert.equal(c[1].src, 'updated');
+  assert.equal(dropRepeats([{ name: 'weather' }, { name: 'mic fixes' }], c).map(x => x.name).join(), 'mic fixes', 'commit repeating a README feature dropped');
+  console.log('README discovery checks passed.'); }

@@ -9,6 +9,9 @@ for (const t of ['which hotel is good in Bali?', 'how much is a flight to Tokyo'
   ok(researchIntent(t) === 'maybe' || researchIntent(t) === 'yes', 'maybe/yes: ' + t);
 for (const t of ['I love flying', 'what is your favourite food', 'you are the best buddy']) ok(researchIntent(t) !== 'yes', 'not a sure job: ' + t);
 ok(researchIntent('which hotel is good in Bali?') === 'maybe' && researchIntent('you are the best buddy') === 'no', 'maybe vs no');
+ok(researchIntent('can you do research and create a live page to check for these: 1. USD to IDR 2. USD to MYR') === 'yes', 'research + live page anywhere');
+ok(researchIntent('check USD to IDR rate') === 'yes', 'exchange rate');
+ok(researchIntent('what is the recent viral movie in Malaysia?') !== 'no', 'viral movie asks');
 ok(researchPrompt('x', { now: new Date(2026, 10, 29) }).includes('2026-11-29'), 'prompt has today');
 const raw = 'Here you go\n```json\n' + JSON.stringify({ title: 'KUL ⇄ JKT', kind: 'flights', summary: 'Cheapest 142', currency: 'USD',
   items: [ { id: 'a', title: 'AirAsia', price: '142', fields: { duration_min: 140, depart: '07:10' }, tags: ['Direct'], link: 'https://airasia.com/x' },

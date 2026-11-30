@@ -85,5 +85,23 @@
   "file": "layers/pink-bunny-ears-bdw.png",
   "from": "pink-bunny-ears-bdw",
   "top": true
+ },
+ "starlight-band": {
+  "id": "starlight-band",
+  "name": "Starlight Signal Headband",
+  "slot": "head",
+  "file": "layers/starlight-band.png",
+  "from": "starlight-band",
+  "remakeOf": "evo:starlight-signal-headban",
+  "top": true
+ },
+ "remake-angel": {
+  "id": "remake-angel",
+  "name": "Little Angel",
+  "slot": "outfit",
+  "file": "layers/remake-angel.png",
+  "from": "remake-angel",
+  "top": true,
+  "remakeOf": "angel"
  }
 }

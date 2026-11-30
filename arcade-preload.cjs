@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('arcade', {
   event: e => ipcRenderer.send('arcade-event', e),
   close: () => ipcRenderer.send('arcade-close'),
   weekly: () => ipcRenderer.invoke('arcade-weekly'),
-  tts: (text, mood) => ipcRenderer.invoke('tts', { text, mood }),   // the buddy's voice for short trash talk
+  tts: (text, mood) => ipcRenderer.invoke('tts', { text, mood }),
+  log: m => ipcRenderer.send('ui-log', '🕹️ ' + m),
+  store: { load: () => ipcRenderer.invoke('arcade-store-load'), set: (k, v) => ipcRenderer.send('arcade-store-set', { k, v }) },   // levels and diary, kept with the buddy's memory (never a blocking call)   // the buddy's voice for short trash talk
   onGame: fn => ipcRenderer.on('arcade-game', (e, name) => fn(name)),
 });
