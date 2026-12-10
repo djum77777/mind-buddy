@@ -1,6 +1,6 @@
 // Minds Buddy — a fun talking-head desk buddy for Windows, powered by your Mind.
-import { app, BrowserWindow, ipcMain, globalShortcut, powerMonitor, screen, clipboard, Menu, shell, session, safeStorage, dialog } from 'electron';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync } from 'node:fs';
+import { app, BrowserWindow, ipcMain, globalShortcut, powerMonitor, screen, clipboard, Menu, shell, session, safeStorage, dialog, Tray, nativeImage } from 'electron';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { askMind, mockReply, provider, resolveMind, onLateReply, askDrawingMind, askNamedMind } from './lib/minds.js';
@@ -14,11 +14,12 @@ import { createInitiative, LEVELS } from './lib/initiative.js';
 import { createMusic } from './lib/music.js';
 import { relayStream } from './lib/streamproxy.js';
 import { createHabits } from './lib/habits.js';
+import { browseIntent, BROWSE_YES, BROWSE_RESEARCH, BROWSE_CHAT, ALLOW, DENY, CONFIRM_YES, CONFIRM_NO, HANDOVER_DONE, STOP as BROWSE_STOP, STOP_RE as BROWSE_STOP_RE, SNAPSHOT_JS, stepPrompt, parseStep, guard, hostOf, baseSite, siteIn } from './lib/browse.js';
 import { openMemory, keepAwake, release as releaseMemory, requestTakeover, takeoverStatus, findGoogleDrive, writePointer, copyMemory, memoryFiles, FOLDER as MEM_FOLDER } from './lib/memory.js';
 import { parseDream, dreamPrompt, dreamFormatPart } from './lib/dreamspec.js';
 import { promisedReminder, aboutMeetings, scheduleQuestion, parseSchedule, meetingReminders, splitRemind, setNote } from './lib/remindkit.js';
 import { createFocus } from './lib/focus.js';
-import { researchIntent, researchPrompt, parseResearch, spokenSummary, RESEARCH_YES, RESEARCH_NO } from './lib/research.js';
+import { researchIntent, pageAsk, researchPrompt, parseResearch, spokenSummary, RESEARCH_YES, RESEARCH_NO } from './lib/research.js';
 import { kindOf, WX, cityIn, geocode, current as wxCurrent, cityQuestion, parseCity } from './lib/weather.js';
 import { presentationScript, wantsPresentation, PRESENT_END } from './lib/presentation.js';
 import { createEvolution, evolutionPrompt, parseEvolution, ideasMarkdown, GAMES as EVO_GAMES, blindboxPrompt, parseBlindbox, localBlindbox, RARITY, costumeBriefPrompt, parseCostumeBrief, costumeImagePrompt, costumeDrawMessage } from './lib/evolution.js';
@@ -89,7 +90,7 @@ const appName = a => APP_NAMES[String(a || '').toLowerCase()] || String(a || '')
 const ask = (alias, text) => provider() === 'mock' ? mockReply(text) : askMind('minds-buddy-' + alias, text);
 const brain = createBrain({ ask, google, reminders, log, name: () => mindName,
   activity: () => current && !timeline.paused() ? (/^(on|1|true|yes)$/i.test(E.SHARE_TITLES || '') ? `${current.app} — "${current.title.slice(0, 80)}"` : appName(current.app)) : '',
-  extra: () => [petNote, profile.facts.length ? 'Things you remember about the user: ' + profile.facts.slice(-25).join('; ') + '.' : ''].filter(Boolean).join(' '),
+  extra: () => [petNote, hereNote(), profile.facts.length ? 'Things you remember about the user: ' + profile.facts.slice(-25).join('; ') + '.' : ''].filter(Boolean).join(' '),
   remember: f => { f = f.trim(); if (f && !profile.facts.some(x => x.toLowerCase() === f.toLowerCase())) { profile.facts.push(f); profile.facts = profile.facts.slice(-40); writeJson('profile', profile); log('remembered:', f); } },
   confirm: q => confirmAsk(q) });
 
@@ -169,8 +170,11 @@ ipcMain.on('walk', (e, { dx, peek }) => {
 let lastHeard = 0;
 const recentReplies = [];                                          // replies already delivered (so a late copy isn't spoken twice)
 const replyKey = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+// a command (like "present yourself") supersedes answers still in progress: they are dropped, not shown on top of the presentation
+let askEpoch = 0;
 onLateReply((alias, text) => {
   if (!/minds-buddy-buddy$/.test(alias)) return;
+  if (pres) { log('late answer dropped: the presentation is on'); return; }
   const p = parseTags(text);
   if (recentReplies.some(r => r.k === replyKey(p.text) && Date.now() - r.t < 15 * 60000)) { log('late answer already delivered, not repeating it'); return; }
   recentReplies.push({ k: replyKey(p.text), t: Date.now() }); log('late answer:', p.text.slice(0, 100));
@@ -195,6 +199,7 @@ app.whenReady().then(async () => {
   timers.push(setInterval(() => alive() && meetingCheck(), 60_000)); setTimeout(() => alive() && meetingCheck(), 8000);
   timers.push(setInterval(() => alive() && eyes(), 90));
   startMemory();
+  setTimeout(() => alive() && drawFoodArt(), 90_000); timers.push(setInterval(() => alive() && drawFoodArt(), 6 * 3600_000));
   if (provider() !== 'mock') resolveMind().then(m => { mindName = m.name; toUI('info', info()); log('Mind:', m.name || m.mindId); })
     .catch(e => { log('Mind not ready:', e.message); toUI('say', { text: friendlyError(e), mood: 'confused', silent: true }); });
 });
@@ -251,11 +256,113 @@ function stopSync(){
   writePointer(LOCAL, {}); log('☁️ stopped syncing: memory copied back to this PC');
   toUI('say', { text: 'Okay: my memory is back on this PC only. Restarting…', mood: 'calm', silent: true }); setTimeout(() => { app.relaunch(); app.quit(); }, 2500);
 }
+// ---------- FOOD ART: painter.buddy draws each treat once (glossy 3D, like the buddy); until then the dish is an emoji ----------
+const FOOD_ART = { apple: 'one shiny red apple with a small green leaf on its stem', cookie: 'one big round chocolate-chip cookie, golden brown',
+  noodles: 'one bowl of steaming ramen noodles with a soft-boiled egg half and chopsticks resting on the bowl', boba: 'one cup of brown-sugar boba milk tea with a wide straw and dark tapioca pearls at the bottom' };
+const FOOD_DIR = path.join(DIR, 'renderer', 'food'); mkdirSync(FOOD_DIR, { recursive: true });
+const foodMessage = what => `[drawing job, not a chat] FOOD ICON: ${what}.
+Our glossy 3D toy style with soft studio light (like the attached buddy picture), cute and appetising, seen from slightly above the front.
+ONE item only, centred, filling about 70% of the square. No plate, no table, no hands, no face on the food, no text, no sparkles, no shadow on the background.
+The item must have no magenta or hot pink in it.
+Output: flat magenta #FF00FF background edge to edge, one square 1024 PNG attached.`;
+let foodBusy = false;
+async function drawFoodArt(){
+  if (minimized || foodBusy || !E.DRAW_MIND_ID || labBusy || remakeBusy) return; const fa = settings.foodArt ||= {};
+  const todo = Object.keys(FOOD_ART).find(id => !existsSync(path.join(FOOD_DIR, id + '.png')) && (fa[id]?.tries || 0) < 3 && Date.now() - (fa[id]?.at || 0) > 6 * 3600_000);
+  if (!todo) return; foodBusy = true; fa[todo] = { tries: (fa[todo]?.tries || 0) + 1, at: Date.now() }; writeJson('settings', settings);
+  try { log('🍎 asking painter.buddy to draw the', todo);
+    const buf = await drawWithMind(foodMessage(FOOD_ART[todo]), 'buddy-food-artist', { refFile: 'reference.png' });
+    const w = await labWindow(), u = await w.webContents.executeJavaScript(`cutFood(${JSON.stringify('data:image/png;base64,' + buf.toString('base64'))})`, true);
+    writeFileSync(path.join(FOOD_DIR, todo + '.png'), Buffer.from(u.split(',')[1], 'base64')); log('🍎 food picture ready:', todo); toUI('food-art', { id: todo });
+  } catch (e) { log('🍎 food picture failed:', todo, e.message); } finally { foodBusy = false; }
+  setTimeout(() => drawFoodArt(), 5 * 60_000);                    // the next one in a few minutes (one at a time, never during a costume job)
+}
+// ---------- BROWSER MODE: browse.buddy drives a separate browser (its own logins, not her Chrome), one step at a time ----------
+// she allows the task and every new website; anything final (pay, submit, send, delete…) asks again; passwords and card numbers she types herself
+const BROWSE_MIND = () => (E.BROWSE_MIND_ID || '').trim();
+let browseWin = null, bTask = null, pendingBrowse = null;
+const bSleep = ms => new Promise(r => setTimeout(r, ms));
+const bSay = (text, choices) => toUI('say', { text, mood: 'curious', action: 'think', silent: true, ...(choices ? { proactive: true, choices } : {}) });
+const waitFor = kind => new Promise(res => { if (bTask) bTask.waiting = { kind, res }; else res(BROWSE_STOP); });
+function stopBrowse(why){ if (!bTask) return; bTask.stopped = true; const w = bTask.waiting; bTask.waiting = null; w?.res(BROWSE_STOP); log('🌐 browser task stopped:', why); }
+function browserWindow(){
+  if (browseWin && !browseWin.isDestroyed()) return browseWin;
+  browseWin = new BrowserWindow({ width: 1150, height: 820, title: 'browse.buddy', autoHideMenuBar: true, show: true,
+    webPreferences: { partition: 'persist:buddy-browser', contextIsolation: true, nodeIntegration: false, sandbox: true } });   // a separate browser: her own logins stay in her Chrome
+  browseWin.webContents.setWindowOpenHandler(({ url }) => { browseWin.loadURL(url); return { action: 'deny' }; });          // pop-ups open in the same window
+  browseWin.on('page-title-updated', e => e.preventDefault());
+  browseWin.on('closed', () => { browseWin = null; if (bTask) stopBrowse('she closed the browser window'); });
+  return browseWin;
+}
+async function bAct(w, kind, step){
+  const js = `(() => { const el = document.querySelector('[data-bb="${Number(step.el)}"]'); if (!el) return 'missing';
+    el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid #ff7a2f'; el.style.outlineOffset = '2px'; setTimeout(() => { el.style.outline = ''; }, 1500);
+    ${kind === 'click' ? `el.click(); return 'ok';` : kind === 'type' ? `el.focus(); const v = ${JSON.stringify(String(step.text ?? ''))};
+      if (el.isContentEditable) { el.textContent = v; } else { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); }
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 'ok';`
+    : `const want = ${JSON.stringify(String(step.option ?? '').toLowerCase())}, o = [...el.options].find(o => o.text.trim().toLowerCase() === want) || [...el.options].find(o => o.text.toLowerCase().includes(want));
+      if (!o) return 'no such option'; el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true })); return 'ok';`} })()`;
+  await bSleep(350); let r = 'failed'; try { r = await w.webContents.executeJavaScript(js, true); } catch (e) { r = e.message; }
+  await bSleep(kind === 'click' ? 1500 : 400); return r;
+}
+async function startBrowseTask(task){
+  if (bTask) { bSay('I\'m already busy with a browser task. Say "stop browsing" first.'); return; }
+  bTask = { id: Date.now().toString(36), task, allowed: [], history: [], stopped: false, waiting: null };
+  const site = siteIn(task);
+  bSay(`🌐 Can I use the browser to: “${task.slice(0, 140)}”${site ? ` on ${site}` : ''}?`, [ALLOW, DENY]);
+  if (await waitFor('allow') !== ALLOW) { log('🌐 she did not allow the browser task'); bTask = null;
+    toUI('say', { text: pickLine(['Okay, no browser this time. 👌 Just say "use the browser to…" whenever you need me.', 'Got it, I won\'t touch the browser. Nothing was opened. 🙂', 'No problem! Browser stays closed. Ask me again anytime.']), mood: 'calm', action: 'nod', silent: true }); return; }
+  if (site) bTask.allowed.push(baseSite(hostOf('https://' + site)) || site);
+  log('🌐 browser task allowed:', task.slice(0, 120), '| sites:', bTask.allowed.join(', ') || '(none yet)');
+  try { await browseLoop(); }
+  catch (e) { log('🌐 browser task failed:', e.message); toUI('say', { text: '🌐 The browser task stopped: ' + e.message, mood: 'worried', silent: true }); }
+  finally { bTask = null; }
+}
+async function browseLoop(){
+  const w = browserWindow(), note = s => bTask.history.push(s); let answer = null, retries = 0;
+  if (bTask.allowed[0]) { try { await w.loadURL('https://' + bTask.allowed[0]); } catch (_) {} note('opened https://' + bTask.allowed[0]); }
+  for (let k = 0; k < 30; k++){
+    if (bTask.stopped) return; await bSleep(700);
+    let page = null; try { if (w.webContents.getURL()) page = await w.webContents.executeJavaScript(SNAPSHOT_JS, true); } catch (_) {}
+    const raw = await askNamedMind(BROWSE_MIND(), stepPrompt({ task: bTask.task, allowed: bTask.allowed, page, history: bTask.history, answer }), { alias: 'buddy-browse-' + bTask.id, timeoutMs: Number(E.BROWSE_TIMEOUT_MS || 180000) });
+    if (bTask.stopped) return; answer = null;
+    if (!raw) throw new Error('browse.buddy did not answer in time');
+    const step = guard(parseStep(raw), page, bTask.allowed);
+    log('🌐 step', k + 1 + ':', step.do, step.el ?? step.url ?? '', '|', (step.why || step.reason || step.what || '').slice(0, 120));
+    if (step.say) { try { w.setTitle('browse.buddy · ' + step.say + '   (say "stop browsing" or close this window to stop)'); } catch (_) {} toUI('say', { text: '🌐 ' + step.say, mood: 'happy', silent: true }); }
+    switch (step.do){
+      case 'retry': note(`that did not work: ${step.reason}`); if (++retries > 3) throw new Error(step.reason); break;
+      case 'open': try { await w.loadURL(step.url); note('opened ' + step.url); } catch (e) { note('could not open ' + step.url + ': ' + e.message); } break;
+      case 'click': note(`clicked [${step.el}]: ${await bAct(w, 'click', step)}`); break;
+      case 'type': note(`typed into [${step.el}]: ${await bAct(w, 'type', step)}`); break;
+      case 'select': note(`chose "${step.option}" in [${step.el}]: ${await bAct(w, 'select', step)}`); break;
+      case 'scroll': try { await w.webContents.executeJavaScript(`scrollBy(0, ${step.dir === 'up' ? -1 : 1} * innerHeight * .8)`); } catch (_) {} note('scrolled ' + (step.dir || 'down')); break;
+      case 'back': try { w.webContents.navigationHistory?.goBack ? w.webContents.navigationHistory.goBack() : w.webContents.goBack(); } catch (_) {} await bSleep(1200); note('went back'); break;
+      case 'wait': await bSleep(Math.min(5, Number(step.secs) || 2) * 1000); note('waited'); break;
+      case 'ask': bSay('🌐 ' + (step.question || 'Quick question?'), Array.isArray(step.choices) && step.choices.length ? step.choices.slice(0, 3).map(String) : null);
+        answer = await waitFor('ask'); if (answer === BROWSE_STOP) return; note(`asked her: ${step.question} → ${answer}`); break;
+      case 'confirm': { w.show(); bSay(`🌐 Ready to ${step.what || 'do the final step'}. Go ahead?`, [CONFIRM_YES, CONFIRM_NO]);
+        const a = await waitFor('confirm'); if (a !== CONFIRM_YES) { note('she said no to: ' + step.what); toUI('say', { text: '🌐 Okay, I stopped before that. Nothing was sent.', mood: 'calm', silent: true }); return; }
+        note(`she confirmed; pressed [${step.el}]: ${step.el != null ? await bAct(w, 'click', step) : 'nothing to press'}`); break; }
+      case 'handover': { w.show(); w.focus(); bSay(`🌐 Your turn: ${step.what || 'type it in the browser window'} 🔒 I won't look. Tell me when you're done.`, [HANDOVER_DONE, BROWSE_STOP]);
+        if (await waitFor('handover') !== HANDOVER_DONE) { toUI('say', { text: '🌐 Okay, I stopped there. Nothing was sent. 👌', mood: 'calm', silent: true }); return; } note('she did it herself: ' + (step.what || '')); break; }
+      case 'site': { const h = baseSite(hostOf(step.url)) || hostOf(step.url); bSay(`🌐 Can I also use ${h}? ${step.why ? '(' + step.why + ')' : ''}`, [ALLOW, DENY]);
+        if (await waitFor('allow') === ALLOW) { bTask.allowed.push(h); note('she allowed ' + h); } else { note(`she did NOT allow ${h}: find another way, or fail`); toUI('say', { text: `🌐 Okay, I won't use ${h}. I'll try another way.`, mood: 'calm', silent: true }); } break; }
+      case 'done': log('🌐 done:', String(step.result || '').slice(0, 200)); toUI('say', { text: '🌐 Done! ' + (step.result || ''), mood: 'beaming', action: 'cheer' }); return;
+      case 'fail': log('🌐 could not finish:', step.reason); toUI('say', { text: '🌐 I couldn\'t finish: ' + (step.reason || 'something went wrong'), mood: 'worried' }); return;
+    }
+  }
+  toUI('say', { text: '🌐 That took too many steps, so I stopped. The browser window is still open for you.', mood: 'worried', silent: true });
+}
 const timers = [];
 app.on('before-quit', () => { quitting = true; timers.forEach(clearInterval); if (!memLost) try { releaseMemory(mem); } catch (_) {} });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); winwatch.stop(); });
 app.on('second-instance', () => win?.showInactive());
 
+// SILENT MODE: speech and sound effects off, everything still shows in bubbles (meetings and reminders too); her sound-effects choice comes back after
+function setSilent(on){ if (!!settings.voiceOff === on) return;
+  settings.voiceOff = on; if (on) { settings.soundsBefore = settings.sounds !== false; settings.sounds = false; } else { settings.sounds = settings.soundsBefore !== false; delete settings.soundsBefore; }
+  writeJson('settings', settings); log(on ? '🔇 silent mode on' : '🔊 silent mode off'); toUI('info', info()); }
 function info(){
   return { name: mindName || 'Buddy', provider: provider(), voice: VOICE() || null, ears: !!VOICE(), google: google.connected(), googleReady: google.configured(),
     quiet, handsfree, scale, voiceOff: !!settings.voiceOff, announce: settings.announce || null, sounds: settings.sounds !== false, dreams: settings.dreams !== false, dogName: E.DOG_NAME || settings.dogName || '', offRecord: timeline.paused(), dimAfterMin: Number(E.DIM_AFTER_MINUTES ?? 2), dimOpacity: Number(E.DIM_OPACITY ?? .35), idleMin: IDLE_MIN, hadEnv, windows: winwatch.available };
@@ -288,17 +395,37 @@ ipcMain.on('arcade-store-set', (e, { k, v }) => { const a = readJson('arcade', {
 ipcMain.on('store-set', (e, { k, v }) => { if (['pet'].includes(k)) writeJson(k, v); });
 ipcMain.on('pet-note', (e, note) => { petNote = String(note || '').slice(0, 600); });
 ipcMain.handle('facts', () => profile.facts.slice(-40));
-ipcMain.handle('ask', async (e, text) => {
+let andThenOut = null;
+ipcMain.handle('ask', async (e, text) => { andThenOut = null; const r = await askHandler(e, text); if (andThenOut && r && typeof r === 'object') r.andThen = andThenOut; return r; });
+async function askHandler(e, text){
   text = String(text || '').trim().slice(0, 2000); if (!text) return null;
+  if (/^\s*(silent mode( on)?|go silent|be silent|stay silent|mute( yourself)?|no (more )?(voice|talking|speaking))\b/i.test(text)) { setSilent(true); return { text: 'Silent mode on 🤫 I\'ll only use bubbles. Say "silent mode off" to hear me again.', mood: 'calm', done: [] }; }
+  if (/^\s*(silent mode off|unmute|you can (talk|speak)( again)?|speak again|voice on)\b/i.test(text)) { setSilent(false); return { text: 'Yay, I can talk again! 🎙️', mood: 'happy', done: [] }; }
+  // light talk + a command at the end: keep only the command, so PuppetMind isn't asked about the light talk
+  // light talk + a command anywhere in it: keep only the command (PuppetMind isn't asked about the light talk); a real question in the same breath is answered after
+  { const parts = !/^\[/.test(text) ? text.split(/(?<=[.!?])\s+|,\s+(?:and\s+)?(?=(?:then|now|so|anyway|just|please|pls|can you|could you|let'?s|play|open|start|feed|present|turn|put|show|stop|pause|next|skip|lalu|terus|tolong|ayo)\b)|\s+(?:and then|then|lalu|terus)\s+/i).map(s => s.trim()).filter(Boolean) : [];
+    const isQ = p => /\?\s*$|^(what|which|where|when|why|how|who|can you|could you|do you|is it|are you|apa|kenapa|bagaimana|berapa)\b/i.test(p);
+    const isCmd = l => (BROWSE_MIND() && browseIntent(l) === 'yes') || wantsPresentation(l) === 'yes' || !!inferGame(l) || !!pageAsk(l, pages())?.page || (RESEARCH_MIND() && researchIntent(l) === 'yes') || !!cityIn(l) || /^\s*(silent mode|go silent|mute|unmute|you can talk)/i.test(l);
+    if (parts.length > 1) { const k = parts.findIndex(p => !/\?\s*$/.test(p) && isCmd(p.replace(/[.!,]+$/, '')));
+      if (k >= 0) { const c = parts[k].replace(/[.!,]+$/, ''), rest = parts.filter((_, j) => j !== k).filter(isQ); andThenOut = rest.length ? rest.join(' ') : null;
+        log('🎯 command found, light talk skipped:', c.slice(0, 80), andThenOut ? '| then answering: ' + andThenOut.slice(0, 60) : ''); text = c; } } }
+  if (bTask) { const w = bTask.waiting;
+    if (text === BROWSE_STOP || BROWSE_STOP_RE.test(text)) { stopBrowse('she said stop'); return { text: 'Stopped the browser task ✋', mood: 'calm', done: [] }; }
+    if (w && [ALLOW, DENY, CONFIRM_YES, CONFIRM_NO, HANDOVER_DONE].includes(text)) { bTask.waiting = null; w.res(text); return { text: '', mood: 'happy', done: [] }; }
+    if (w?.kind === 'ask' && !/^\[/.test(text)) { bTask.waiting = null; w.res(text); return { text: 'Got it, carrying on 🌐', mood: 'happy', done: [] }; } }
+  if (pendingBrowse && Date.now() - pendingBrowse.t < 5 * 60000 && [BROWSE_YES, BROWSE_RESEARCH, BROWSE_CHAT].includes(text)) { const first = pendingBrowse.text; pendingBrowse = null;
+    if (text === BROWSE_YES) { startBrowseTask(first); return { text: '', mood: 'happy', done: [] }; }
+    if (text === BROWSE_RESEARCH) { runResearch(first); return { text: 'Research mode, go! Results coming on screen.', mood: 'excited', action: 'think', done: [] }; }
+    text = first; chatChosen = Date.now(); }
   if (text === TAKEOVER_YES) { takeOverHere(); return { text: 'On it! Asking your other PC to hand my memory over…', mood: 'happy', done: [] }; }
   if (text === TAKEOVER_NO && mem.mode === 'guest') return { text: `Okay! I'm running on a copy for now: anything new here won't be saved until you wake me up here (menu › Settings › Memory).`, mood: 'calm', done: [] };
   uiStatus.touched = Date.now(); if (!/^\[game helper/.test(text)) initiative.feedback('yes');
   log('you:', text.slice(0, 100)); habits.talk(text, Date.now() - lastHeard < 5000); const t0 = Date.now(); log('🧠 Mind is thinking… (not listening, no voice until the reply is here)');
   if (pres && !pres.qa) return { text: '', mood: 'happy', done: [] };
-  { const c = !/^\[/.test(text) && cityIn(text); if (c) { log('🌦️ she set her city:', c); setCity(c, false); } }   // the weather follows quietly; her Mind still hears the news and answers          // presenting: no commands, no chat (keyboard / menu only)
+  { const c = !/^\[/.test(text) && cityIn(text); if (c) { log('📍 she set her location:', c); setCity(c, false); } }   // the weather follows quietly; her Mind still hears the news and answers          // presenting: no commands, no chat (keyboard / menu only)
   if (pres && PRESENT_END.test(text)) { endPresentation(); return { text: '', mood: 'happy', done: [] }; }
   if (!pres && !/^\[/.test(text)) { const w = wantsPresentation(text);
-    if (w === 'yes') { log('🎤 she asked for the presentation'); setTimeout(startPresentation, 2200);
+    if (w === 'yes') { askEpoch++; log('🎤 she asked for the presentation (anything still being answered is dropped)'); setTimeout(startPresentation, 2200);
       return { text: 'Ooh, showtime! Let me warm up my projector.', mood: 'excited', action: 'jump', done: [] }; }
     if (w === 'maybe') { log('🎤 not sure she wants the presentation: asking'); setTimeout(() => toUI('say', { text: 'Want me to present now?', mood: 'curious', action: 'think', proactive: true, choices: ['Yes, present!', 'Not now'] }), 100);
       return { text: '', mood: 'curious', done: [] }; } }
@@ -307,9 +434,22 @@ ipcMain.handle('ask', async (e, text) => {
     const first = pendingResearch.text; pendingResearch = null;
     if (text === RESEARCH_YES) { log('🔎 she chose research for:', first.slice(0, 100)); runResearch(first);
       return { text: pickLine(['On it! Scouting the web now.', 'Research mode, go! Results coming on screen.']), mood: 'excited', action: 'think', done: [] }; }
-    log('💬 she chose chat for:', first.slice(0, 100)); text = first; }
+    log('💬 she chose chat for:', first.slice(0, 100)); text = first; chatChosen = Date.now(); }
+  // "open my FX tracker", "refresh the flight page": one of her saved live pages
+  if (pendingPages && Date.now() - pendingPages.t < 5 * 60000 && pendingPages.map[text]) { const pg = pages().find(x => x.id === pendingPages.map[text]), rf = pendingPages.refresh; pendingPages = null;
+    if (pg) { log('📄 she picked a saved page:', pg.title); openPage(pg.id); if (rf) runResearch('', { refresh: true }); return { text: rf ? 'Opening it and fetching the latest!' : 'Here it is!', mood: 'happy', action: 'wave', done: [] }; } }
+  { const pa = !pres && !/^\[/.test(text) ? pageAsk(text, pages()) : null, short = p => String(p.title || '').split('·')[0].trim();
+    if (pa?.page) { log('📄 she asked for a saved page:', pa.page.title, pa.refresh ? '(and the latest prices)' : ''); openPage(pa.page.id); if (pa.refresh) runResearch('', { refresh: true });
+      return { text: pa.refresh ? `Opening your ${short(pa.page)} and fetching the latest!` : pickLine([`Here's your ${short(pa.page)}!`, `${short(pa.page)}, coming right up!`]), mood: 'happy', action: 'wave', done: [] }; }
+    if (pa?.choices) { pendingPages = { t: Date.now(), refresh: pa.refresh, map: Object.fromEntries(pa.choices.map(p => ['📄 ' + short(p).slice(0, 34), p.id])) };
+      log('📄 which saved page? asking:', Object.keys(pendingPages.map).join(' | '));
+      setTimeout(() => toUI('say', { text: 'Which page should I open?', mood: 'curious', action: 'think', proactive: true, choices: Object.keys(pendingPages.map) }), 100); return { text: '', mood: 'curious', done: [] }; } }
+  { const bi = !pres && !/^\[/.test(text) && BROWSE_MIND() ? browseIntent(text) : 'no';
+    if (bi === 'yes') { log('🌐 a browser task:', text.slice(0, 100)); startBrowseTask(text); return { text: '', mood: 'curious', done: [] }; }
+    if (bi === 'maybe' && Date.now() - chatChosen > 10 * 60000) { pendingBrowse = { text, t: Date.now() }; log('🌐 not sure it is a browser task, asking:', text.slice(0, 100));
+      setTimeout(() => toUI('say', { text: 'Want me to do that in the browser, just research it, or chat about it?', mood: 'curious', action: 'think', proactive: true, choices: [BROWSE_YES, BROWSE_RESEARCH, BROWSE_CHAT] }), 100); return { text: '', mood: 'curious', done: [] }; } }
   const intent = !pres && !/^\[/.test(text) && RESEARCH_MIND() ? researchIntent(text) : 'no';
-  if (intent === 'maybe') { pendingResearch = { text, t: Date.now() }; log('🔎 not sure it is research, asking:', text.slice(0, 100));
+  if (intent === 'maybe' && Date.now() - chatChosen > 10 * 60000) { pendingResearch = { text, t: Date.now() };   // she just said "just chat": don't ask again for a while (and never loop on the same sentence) log('🔎 not sure it is research, asking:', text.slice(0, 100));
     setTimeout(() => toUI('say', { text: 'Want me to research that on the web, or just chat about it?', mood: 'curious', action: 'think', proactive: true, choices: [RESEARCH_YES, RESEARCH_NO] }), 100);
     return { text: '', mood: 'curious', done: [] }; }
   if (intent === 'yes') {        // a look-up job: the research Mind searches, the buddy projects the results
@@ -320,7 +460,9 @@ ipcMain.handle('ask', async (e, text) => {
     const said = quick ? `${text}\n\n[app note, not from her: the app has ALREADY opened ${GN[quick]} on her screen for you two. Don't say you can't open or press it; just get hyped and trash-talk a little.]` : text;
     const kz = !/^\[/.test(text) && kissWanted(text);                             // a kiss asked in any wording (or with her name misheard): do it right away
     if (kz) { log('💋 she asked for a', kz, 'kiss'); toUI('kiss', kz); }
+    const myEpoch = askEpoch;
     const r = await brain.talk(!kz ? said : `${said}\n\n[app note, not from her: you have ALREADY ${kz === 'big' ? 'smooshed a giant loud kiss on her whole screen' : 'blown her a shy little kiss'}, with sound. Don't kiss again; just react in one short cheeky line.]`, { onThinking: (t, mood) => toUI('say', { text: t, mood, interim: true }) });
+    if (myEpoch !== askEpoch || pres) { log('answer dropped: a newer command took over (' + String(r?.text || '').slice(0, 50) + ')'); return { text: '', mood: 'happy', done: [] }; }
     const gm = !quick && inferGame(text, r.text);
     if (gm) { log('🕹️ opening the arcade (the Mind agreed to play):', gm.game || 'menu'); if (gm.game) lastGameName = gm.game; openArcade(gm.game); }
     const CANT = /\b(can'?t|cannot|unable to|not able to|no way (for me )?to)\b[^.!?]{0,60}\b(open|press|switch|turn|start|launch|click|buttons?)\b|tidak bisa (membuka|buka)|nggak bisa (buka|nyalain)/i;
@@ -335,7 +477,7 @@ ipcMain.handle('ask', async (e, text) => {
     recentReplies.push({ k: replyKey(r.text), t: Date.now() }); if (recentReplies.length > 20) recentReplies.shift();
     return r;
   } catch (err){ log('ask failed:', err.message); return { text: friendlyError(err), mood: 'confused', action: 'shrug', done: [], error: true }; }
-});
+}
 function friendlyError(e){
   const m = e.message || String(e);
   if (/Cannot find package/i.test(m)) return 'My brain library is missing. Run npm install in my folder.';
@@ -456,7 +598,26 @@ function registerHotkeys(){
 function setHandsFree(v){ handsfree = v; toUI('handsfree', v); }
 ipcMain.on('handsfree-set', (e, v) => { handsfree = !!v; });
 let hiddenAt = 0;
-function toggleHide(){ if (win.isVisible()) { win.hide(); hiddenAt = Date.now(); } else { win.showInactive(); if (Date.now() - hiddenAt > 3000) toUI('peekaboo'); } }
+// hidden: a small buddy icon waits in the Windows tray (bottom-right); click it, or press Ctrl+Alt+B, to bring the buddy back
+let tray = null;
+function trayOn(){ if (tray) return; try { let ic = nativeImage.createFromPath(path.join(DIR, 'renderer', 'buddy-base.png')); if (!ic.isEmpty()) ic = ic.resize({ width: 16, height: 16, quality: 'best' });
+  tray = new Tray(ic); tray.setToolTip('Minds Buddy is hiding: click to bring me back (Ctrl+Alt+B)'); tray.on('click', () => toggleHide());
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: '👋 Show Buddy', click: () => toggleHide() }, { label: 'Quit', click: () => app.quit() }])); } catch (e) { log('tray icon failed:', e.message); } }
+function trayOff(){ try { tray?.destroy(); } catch (_) {} tray = null; }
+// MINIMIZED = STANDBY: no activity tracking, no nudges, no listening, no new Mind messages; radio and music keep playing.
+// Her reminders and meeting alerts still come: the buddy pops up with the bubble, then hides again (or stays if she uses it)
+let minimized = false, hfBefore = false, peekT = null;
+function standby(on){ if (minimized === on) return; minimized = on;
+  if (on) { hfBefore = handsfree; if (handsfree) setHandsFree(false); log('💤 standby: minimized (tracking and nudges paused, music keeps playing)'); }
+  else { if (hfBefore) setHandsFree(true); log('👋 back from standby'); } }
+function toggleHide(){ if (win.isVisible() && !(minimized && peekT)) { win.hide(); hiddenAt = Date.now(); trayOn(); standby(true); log('🙈 hidden (tray icon / Ctrl+Alt+B brings me back)'); } else { clearTimeout(peekT); peekT = null; toUIraw('bubble-only', false); win.showInactive(); trayOff(); standby(false); if (Date.now() - hiddenAt > 3000) toUI('peekaboo'); } }
+// a reminder or meeting while minimized: pop up for it, then go back to hiding unless she starts using the buddy
+// only the bubble shows (the buddy itself stays hidden); after the alert it goes back to standby
+function peekForAlert(){ if (!minimized || !alive()) return; toUIraw('bubble-only', true); win.showInactive(); log('💤 standby: showing only the reminder bubble');
+  clearTimeout(peekT); peekT = setTimeout(function back(){ if (!minimized) return;
+    if (Date.now() - lastSaid < 12_000) { peekT = setTimeout(back, 8000); return; }            // still showing it
+    win.hide(); peekT = null; toUIraw('bubble-only', false); log('💤 back to standby'); }, 30_000); }
+ipcMain.on('hide-buddy', () => { if (win?.isVisible()) toggleHide(); });
 function setQuiet(v){ quiet = v; toUI('info', info()); toUI('say', { text: v ? 'Quiet mode: I\'ll only pop up for meetings and reminders. Shh!' : 'I\'m back to chatty mode!', mood: v ? 'calm' : 'happy', silent: true }); }
 function setOffRecord(v){ timeline.pause(v); toUI('info', info()); toUI('say', { text: v ? 'Off the record! I\'m not noting which windows you use.' : 'Okay, I\'m keeping track again so I can tell you where you left off.', mood: v ? 'calm' : 'happy', action: v ? 'wink' : 'nod', silent: true }); }
 
@@ -542,6 +703,8 @@ ipcMain.on('menu', (e, pet = {}) => {
     grp('🎮 Play & fun', [g(/^🕹️ Arcade/), g(/^🎮 Play/), g(/^🍪 Feed/), g(/^😊 Expressions/), g(/^💭 Dreams/), g(/^🌱 Evolution/), g(/^📊 My stats/)]),
     grp('👗 My look', [g(/^👒 Wardrobe/), g(/^🎨 Costume studio/), g(/^📏 Size/)]),
     g(/^🎵 Music/),
+    ...(BROWSE_MIND() ? [bTask ? { label: '⏹ Stop browsing', click: () => stopBrowse('stopped from the menu') }
+      : { label: '🌐 Browser task…', click: () => { win.focus(); toUI('type'); toUI('say', { text: 'Tell me the task, like "use the browser to find the next public holidays on officeholidays.com". I\'ll ask before I start.', mood: 'curious', silent: true }); } }] : []),
     { label: '🔎 Research' + (pages().length ? `  (${pages().length} saved)` : ''), submenu: [
       { label: research.busy ? '⏳ Open (still searching…)' : research.result ? '📄 Open the last results' : 'No results yet', enabled: !!(research.result || research.busy), click: () => openResearch() },
       ...(pages().length ? [{ type: 'separator' }, { label: 'Saved pages', enabled: false }, ...pages().map(p => ({ label: `${pageIcon(p.result)} ${p.title}  ·  ${ago(p.updatedAt)}`, submenu: [
@@ -558,11 +721,16 @@ ipcMain.on('menu', (e, pet = {}) => {
       { label: 'Moments only: shows when it changes, then a tiny icon', type: 'radio', checked: w.mode === 'moments', click: () => setWxMode('moments') },
       { label: 'Off', type: 'radio', checked: w.mode === 'off', click: () => setWxMode('off') }, sep,
       { label: '🔄 Check the weather now', click: () => weatherTick(true) },
-      { label: '✏️ Change my city…', click: () => { win.focus(); toUI('type'); toUI('say', { text: 'Type or say: "my city is Kuala Lumpur, Malaysia" and I\'ll switch.', mood: 'curious', silent: true }); } }] },
+      { label: '📍 Change my location…', click: () => askLocation() }] },
     sep,
     grp('⚙️ Settings', [g(/^☁️ Memory|^💻 Memory/), g(/^🗣️ Voice/), g(/^💬 Chattiness/), g(/^👂 Hands-free/), g(/^🤫 Quiet/), g(/^🔊 Sound/), g(/^💤 Doze/), g(/^🚀 Start/),
       grp('🔒 Privacy', [g(/Off the record/), g(/Forget my activity/), g(/Forget what I remember/)]), g(/^❓ Hotkeys/), g(/^📄 Open log/),
       { label: 'Use the classic Windows menu', type: 'checkbox', checked: !!settings.classicMenu, click: () => { settings.classicMenu = !settings.classicMenu; writeJson('settings', settings); } }]),
+    (h => ({ label: h ? `📍 My location: ${h.city}${h.country ? ', ' + h.country : ''}` : '📍 My location: not set', submenu: [
+      { label: h ? `Used by the weather, live-page searches and chats · time zone ${h.timeZone}` : 'Set it so searches and the weather know where you are', enabled: false },
+      { label: '✏️ Change my location…', click: () => askLocation() },
+      { label: '📡 Detect from my internet connection', click: () => detectLocation() }] }))(here()),
+    { label: '🔇 Silent mode: bubbles only, no speech or sounds', type: 'checkbox', checked: !!settings.voiceOff, click: () => setSilent(!settings.voiceOff) },
     g(/Wake up|Nap now/), g(/^🙈 Hide/), { label: '🔄 Restart', click: () => { log('restart from the menu'); app.relaunch(); app.quit(); } }, g(/^👋 Quit/)].filter(Boolean);
   const rest = T.filter(x => x.type !== 'separator'); if (rest.length) top.find(x => /Settings/.test(x.label)).submenu.push(sep, ...rest);
   showBuddyMenu(top);
@@ -591,7 +759,7 @@ const RESEARCH_MIND = () => (E.RESEARCH_MIND_ID || '').trim();
 // research = what the window shows now; settings.researchPages = pages she saved (kept until she deletes them, refreshable for new prices)
 const research = { busy: '', query: '', full: '', result: null, error: null, saved: [], hidden: [], pageId: null, ...(settings.research || {}), busy: '' };
 const pages = () => (settings.researchPages ||= []);
-let researchWin = null, researchJob = 0, pendingResearch = null;
+let researchWin = null, researchJob = 0, pendingResearch = null, chatChosen = 0, pendingPages = null;
 const toResearch = () => { try { researchWin?.webContents.send('research', { ...research, page: pages().find(p => p.id === research.pageId) || null }); } catch {} };
 const saveResearch = () => { settings.research = { query: research.query, full: research.full, result: research.result, saved: research.saved, hidden: research.hidden, pageId: research.pageId, thread: research.thread }; writeJson('settings', settings); };
 const pageIcon = r => ({ flights: '✈️', hotels: '🏨', products: '🛍️', places: '📍' }[r?.kind] || '🔎');
@@ -623,7 +791,7 @@ async function runResearch(ask, { followup = false, refresh = false } = {}){
   research.full = full; research.busy = refresh ? 'refreshing the prices' : followup ? ask : 'for "' + ask.slice(0, 90) + '"'; research.error = null; openResearch(); toResearch();
   log('🔎 research', refresh ? 'refresh' : 'started', ':', (refresh ? research.query : ask).slice(0, 120));
   try {
-    const raw = await askNamedMind(RESEARCH_MIND(), researchPrompt(full, { now: new Date(), city: settings.weather?.city || '' }), { alias: research.thread, timeoutMs: Number(E.RESEARCH_TIMEOUT_MS || 600000) });
+    const raw = await askNamedMind(RESEARCH_MIND(), researchPrompt(full, { now: new Date(), city: here()?.city || '', country: here()?.country || '', timeZone: here()?.timeZone || '' }), { alias: research.thread, timeoutMs: Number(E.RESEARCH_TIMEOUT_MS || 600000) });
     if (job !== researchJob) return;
     const r = parseResearch(raw); if (!r) { log('🔎 research reply was not usable:', String(raw).slice(0, 300)); throw new Error('the research Mind did not send results I can show'); }
     if (before && (refresh || followup)) { const old = new Map(before.items.map(i => [i.title.toLowerCase(), i])); for (const i of r.items) { const o = old.get(i.title.toLowerCase()); if (!o || o.price == null || i.price == null) continue;
@@ -671,9 +839,23 @@ ipcMain.on('menu-click', (e, id) => { const it = menuActs[id]; try { menuWin?.cl
 const wx = () => (settings.weather ||= { mode: 'moments' });
 const sendWx = (show = false) => { const w = wx(); if (w.kind) toUI('weather', { kind: w.kind, temp: w.temp, mode: w.mode, show }); else toUI('weather', { kind: null, mode: w.mode }); };
 function setWxMode(m){ wx().mode = m; writeJson('settings', settings); sendWx(true); if (m !== 'off') weatherTick(true); }
-async function setCity(q, announce = true){
+// ---------- MY LOCATION: one place, used by the weather, live-page searches (currency, local sites, time zone) and PuppetMind ----------
+// set by voice/typing ("my location is Jakarta, Indonesia", "I moved to Bali"), from the menu, or detected from her internet connection
+function here(){ const L = settings.location || {}, w = settings.weather || {};
+  const city = L.city || w.city || '', country = L.country || w.country || '';
+  return city ? { city, country, timeZone: L.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || '', how: L.how || 'weather' } : null; }
+function hereNote(){ const h = here(); return h ? `She is in ${h.city}${h.country ? ', ' + h.country : ''} (time zone ${h.timeZone}); for anything local (places, prices, events, travel) think from there.` : ''; }
+async function detectLocation(){
+  try { const r = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(12000) }); const j = await r.json(); if (!j.city) throw new Error(j.reason || 'no city');
+    log('📍 detected from the internet connection:', j.city, j.country_name); await setCity(`${j.city}, ${j.country_name}`, true, 'detected');
+  } catch (e) { log('📍 could not detect the location:', e.message); toUI('say', { text: 'I couldn\'t work out where you are from the internet connection. Tell me instead: "my location is Kuala Lumpur, Malaysia".', mood: 'confused', silent: true }); } }
+function askLocation(){ win.focus(); toUI('type'); toUI('say', { text: 'Type or say: "my location is Kuala Lumpur, Malaysia" and I\'ll use it for the weather, searches and chats.', mood: 'curious', silent: true }); }
+async function setCity(q, announce = true, how = 'told'){
   try { const gco = await geocode(q); if (!gco) { if (announce) toUI('say', { text: `Hmm, I couldn't find "${q}". Try the city and country, like "my city is Kuala Lumpur, Malaysia".`, mood: 'confused', silent: true }); return false; }
-    Object.assign(wx(), gco, { kind: null }); writeJson('settings', settings); log('🌦️ city set:', gco.city, gco.country); await weatherTick(true, announce); return true;
+    const { timeZone, ...wxPart } = gco; Object.assign(wx(), wxPart, { kind: null }); settings.location = { city: gco.city, country: gco.country, lat: gco.lat, lon: gco.lon, timeZone: timeZone || '', how, at: Date.now() };
+    writeJson('settings', settings); log('📍 location set:', gco.city, gco.country, timeZone || '', '(' + how + ')');
+    if (announce) toUI('say', { text: `📍 Got it: ${gco.city}${gco.country ? ', ' + gco.country : ''}. Weather, searches and our chats use it now.`, mood: 'happy', action: 'ok', silent: true });
+    await weatherTick(true, false); return true;
   } catch (e) { log('🌦️ city lookup failed:', e.message); if (announce) toUI('say', { text: 'I couldn\'t reach the weather service just now. I\'ll try again later.', mood: 'worried', silent: true }); return false; } }
 let wxBusy = false;
 async function weatherTick(force = false, announce = false){
@@ -1135,8 +1317,8 @@ ipcMain.handle('layers', () => layerList());
 // face accessories (e.g. a duck bill over the mouth), listed in renderer/accessories/accessories.json
 function accessoryList(){ try { return Object.values(JSON.parse(readFileSync(path.join(DIR, 'renderer', 'accessories', 'accessories.json'), 'utf8'))); } catch { return []; } }
 ipcMain.handle('accessories', () => accessoryList());
-ipcMain.handle('art', (e, f = 'buddy-base.png') => { if (!ART_FILES.has(f) && !/^(costumes|accessories|layers|poses)\/[a-z0-9-]+\.png$/.test(f)) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } });
-ipcMain.on('touch', (e, k) => habits.touch(String(k || '').slice(0, 24)));
+ipcMain.handle('art', (e, f = 'buddy-base.png') => { if (!ART_FILES.has(f) && !/^(costumes|accessories|layers|poses|food)\/[a-z0-9-]+\.png$/.test(f)) return null; try { return 'data:image/png;base64,' + readFileSync(path.join(DIR, 'renderer', f)).toString('base64'); } catch { return null; } });
+ipcMain.on('touch', (e, k) => { uiStatus.touched = Date.now(); if (!minimized) habits.touch(String(k || '').slice(0, 24)); });
 
 // ---------- weekly evolution: your Mind grows the buddy from your week ----------
 let evoBusy = false;
@@ -1158,7 +1340,7 @@ async function runEvolution(force = false){
     if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
     toUI('evolution', { ...ev, id, gameLabel: EVO_GAMES[ev.quest.game] });
     // a new evolution outfit gets drawn on the green mannequin right away, so it can be worn as a real layer once she approves it
-    if (ev.outfit && ev.outfit.kind !== 'halo') setTimeout(() => { if (!remakeBusy && !labBusy && !lab().pending && remakeQueue().some(x => x.name === ev.outfit.name)) { log('🎨 drawing the new evolution outfit:', ev.outfit.name); remakeNext(ev.outfit.name); } }, 30000);
+    if (ev.outfit) setTimeout(() => { if (!remakeBusy && !labBusy && !lab().pending && remakeQueue().some(x => x.name === ev.outfit.name)) { log('🎨 drawing the new evolution outfit:', ev.outfit.name); remakeNext(ev.outfit.name); } }, 30000);
   } catch (e){ log('evolution failed:', e.message); } finally { evoBusy = false; }
 }
 // a blind box was earned: the Mind designs the surprise (1 message); a built-in designer covers when it's busy
@@ -1201,9 +1383,11 @@ async function drawCostume(outfit, fresh = false){
   return drawWithApi(outfit);
 }
 // a picture from the drawing Mind (painter.buddy), with the reference attached; returns the PNG/JPG bytes
+let drawFix = '';                                                    // her reason from the Fix it editor, for the redraw in progress
 async function drawWithMind(message, alias = 'buddy-costume-artist', { fresh = false, withRef = true, refFile = 'reference.png', extraRefs = [] } = {}){
   {
     if (fresh) message += `\n(Redraw request ${Date.now().toString(36)}: she wants a NEW, different picture than last time.)`;   // otherwise an identical job would hand back the old picture
+    if (drawFix) message += `\nWHAT WAS WRONG WITH THE LAST DRAWING (she said so, fix it this time): ${drawFix}`;
     let ref = null; if (withRef) try { ref = readFileSync(path.join(DIR, 'renderer', 'costumes', refFile)).toString('base64'); } catch {}
     const att = (data, name) => ({ type: 'image', mimeType: 'image/png', fileName: name, name, data, url: 'data:image/png;base64,' + data });
     let attachments = ref ? [att(ref, 'buddy-' + refFile)] : null;
@@ -1327,12 +1511,44 @@ async function mannequinCandidate(brief, slot){
   const w = await labWindow(), raw = 'data:image/png;base64,' + buf.toString('base64');
   const r = await w.webContents.executeJavaScript(`cutMannequin(...${JSON.stringify([raw, dataUrlOf(base.file), slot, brief.outfit])})`, true);
   writeFileSync(path.join(LAB_DIR, brief.id + '-layer.png'), Buffer.from(r.layer.split(',')[1], 'base64'));
-  log('🎨 cut from the green mannequin:', brief.name, slot, r.pixels + 'px', 'scale', r.scale, r.fit ? '| ' + r.fit : '');
+  if (r.source) writeFileSync(path.join(LAB_DIR, brief.id + '-src.png'), Buffer.from(r.source.split(',')[1], 'base64'));
+  log('🎨 cut from the green mannequin:', brief.name, slot, r.pixels + 'px', 'scale', r.scale, r.fit ? '| ' + r.fit : '', r.lost != null ? `| lost in the cut ${Math.round(r.lost * 100)}%` : '');
   const { id, file, name, hsMask, remakeOf, made, series, why, ...spec } = base;        // same face and body as the base: it IS the base, wearing the item
   return { sprite: r.sprite, spec, hsMask: null, fit: 1, layer: { slot, top: true } };
 }
 // ---- HOODIES as one picture: painter.buddy draws the hoodie on the real buddy (hoodie base, no face) on magenta; the app cuts the
 // magenta, lines it up with our buddy (same size and place every time) and finds the headset so her headset colour applies
+// ---- NECK ITEMS (scarf, necklace, collar, bow tie): drawn on the real buddy like hoodies (her scarf picture is the size example),
+// then only the item is kept as a layer under the mic, so it can be worn with a hat. An empty or misplaced drawing is redrawn by itself.
+const neckMessage = outfit => `[drawing job, not a chat] NECK ITEM ON THE BUDDY: ${outfit}
+Attached: 1) the base buddy on magenta (no face). 2) an example of a correct neck item (the beige scarf).
+Copy the base exactly and add only the neck item.
+Keep exactly as the base: same size, position and angle, ball not squeezed. No face, plain blue ball. Headset, ear cups, all three blue antennae, the mic arm and the orange mic foam stay exactly as in the base.
+Placement, like the example: the item wraps around the bottom of the ball, where a neck would be. It sits BEHIND the mic arm and the orange foam (they stay in front). It never covers the face area or the ear cups, and goes no higher than the mic arm. Any hanging ends go down, inside the picture.
+Item colours: never blue, magenta, hot pink, chroma green or orange (so it doesn't blend with the ball, background or mic). Mint, sage, cream, red, navy-free colours are fine.
+Our glossy 3D toy style with soft studio light. No sparkles, text, shadows on the background or extra objects.
+Output: flat magenta #FF00FF background, one square 1024 PNG attached.`;
+async function neckCandidate(brief){
+  const base = costumeList().find(c => c.id === 'base'); if (!base) throw new Error('no base body');
+  const w = await labWindow(), baseUrl = dataUrlOf(base.file), hsUrl = base.hsMask ? dataUrlOf(base.hsMask) : null; let best = null;
+  for (let k = 0; k < 3; k++){
+    const buf = await drawWithMind(neckMessage(brief.outfit), 'buddy-costume-artist', { fresh: !!brief.fresh || k > 0, refFile: 'buddy-on-magenta.png', extraRefs: ['fit-neck.png'] });
+    writeFileSync(path.join(LAB_DIR, brief.id + '-raw.png'), buf);
+    let r = null, L = { pixels: 0 };
+    try { r = await w.webContents.executeJavaScript(`cutHoodie(...${JSON.stringify(['data:image/png;base64,' + buf.toString('base64'), baseUrl, hsUrl])})`, true);
+      L = await w.webContents.executeJavaScript(`layerFromOnBuddy(...${JSON.stringify([r.sprite, baseUrl, hsUrl])})`, true); } catch (e) { log('🎨 neck item could not be lined up:', e.message); }
+    const ok = r && r.match >= 45 && L.pixels >= 2500;
+    log('🎨 neck item on the real buddy:', brief.name, r ? `scale ${r.scale} match ${r.match}` : 'not lined up', `| item ${L.pixels}px`, ok ? '✓' : '✗ drawing it again');
+    if (r && (!best || L.pixels > best.L.pixels)) best = { r, L };
+    if (ok) break;
+  }
+  if (!best || best.L.pixels < 800) throw new Error('painter.buddy did not draw the item (tried 3 times)');
+  writeFileSync(path.join(LAB_DIR, brief.id + '-layer.png'), Buffer.from(best.L.layer.split(',')[1], 'base64'));
+  const { id, file, name, hsMask, remakeOf, made, series, why, ...spec } = base;
+  return { sprite: best.r.sprite, spec, hsMask: null, fit: 1, layer: { slot: 'neck' } };     // under the mic: not "top"
+}
+// which way a new picture is drawn: on the real buddy (hoodies, suits, neck items) or on the green mannequin (hats and other head pieces)
+const drawMethod = outfit => { const sl = slotFor(outfit); return isHoodieJob(sl, outfit) || sl === 'neck' ? 'on-buddy' : 'mannequin'; };
 const isHoodieJob = (slot, outfit) => slot === 'full' && !/wings?|halo|cape|cloak|armou?r/i.test(outfit || '');   // space suits too: drawn on the real buddy like a hoodie, so size and place always match
 const hoodieMessage = outfit => `[drawing job, not a chat] HOODIE ON THE BUDDY: ${outfit}
 (attached = the hoodie base: our buddy in a cream hoodie, no face). Copy the base and change only the hoodie.
@@ -1349,12 +1565,34 @@ async function hoodieCandidate(brief){
   const { id, file, name, hsMask, remakeOf, made, series, why, body, ...spec } = base;        // same face spots as the base: it is lined up with it
   return { sprite: r.sprite, spec: { ...spec, ...(r.hsMask ? { hsMask: `costumes/${brief.id}-hs.png` } : {}) }, hsMask: r.hsMask, fit: 1, layer: null };
 }
+// QUALITY GATE: before she sees a new drawing, the app looks at it on our buddy the way she will (lookCheck in costume-lab.js):
+// white cracks where the item meets the buddy, a pink rim from the background, or part of it cut off by the picture edge, and it is quietly drawn again (up to 2 more times).
+const GATE = { cracks: 60, pinkRim: .05, clipped: 0 };   // clipped: solid item pixels on the picture's edge = part of it is cut off
+async function lookOf(id){ const base = costumeList().find(c => c.id === 'base'); if (!base) return null;
+  let f = path.join(LAB_DIR, id + '-layer.png'); if (!existsSync(f)) f = path.join(LAB_DIR, id + '.png'); if (!existsSync(f)) return null;
+  try { const w = await labWindow(); return await w.webContents.executeJavaScript(`lookCheck(${JSON.stringify({ layer: 'data:image/png;base64,' + readFileSync(f).toString('base64') })}, ${JSON.stringify(dataUrlOf(base.file))})`, true); } catch (e) { log('🎨 look check could not run:', e.message); return null; } }
 async function makeCandidate(brief, pngBuf){
-  const L = lab(); L.pending = { ...brief, tries: (L.pending?.id === brief.id ? L.pending.tries : 0) + (pngBuf ? 0 : 1), status: 'drawing', t: Date.now() }; writeJson('settings', settings); toStudio();
+  for (let round = 0; ; round++){
+    await makeCandidateOnce(round ? { ...brief, fresh: true } : brief, pngBuf, round);
+    if (pngBuf) return;                                                   // her own picture: shown as it is
+    const q = await lookOf(brief.id); if (!q) return;
+    const bad = [q.cracks > GATE.cracks && `${q.cracks} px of white cracks`, q.pinkRim > GATE.pinkRim && `pink rim on ${Math.round(q.pinkRim * 100)}% of the outline`, (q.clipped || 0) > GATE.clipped && `cut off by the picture edge (${q.clipped} px)`].filter(Boolean);
+    if (lab().pending) { lab().pending.look = q; lab().pending.issues = bad; writeJson('settings', settings); }
+    log('🎨 look check:', brief.name, `cracks ${q.cracks}, pink rim ${Math.round(q.pinkRim * 100)}%, cut off ${q.clipped || 0} px`, bad.length ? '✗ ' + bad.join(', ') : '✓');
+    if (!bad.length || round >= 2) { if (bad.length) log('🎨 still not clean after 3 drawings: showing the best try so she can decide'); return finishCandidate(brief, pngBuf); }
+    log('🎨 drawing it again before she sees it');
+  }
+}
+async function makeCandidateOnce(brief, pngBuf, round = 0){
+  for (const f of ['-layer.auto.png', '-auto.png', '-edit.json']) try { unlinkSync(path.join(LAB_DIR, brief.id + f)); } catch {}   // a new drawing: hand edits of the old one no longer apply
+  drawFix = brief.fix || '';
+  try { return await makeCandidateOnce0(brief, pngBuf, round); } finally { drawFix = ''; } }
+async function makeCandidateOnce0(brief, pngBuf, round = 0){
+  const L = lab(); L.pending = { ...brief, tries: (L.pending?.id === brief.id ? L.pending.tries : 0) + (pngBuf || round ? 0 : 1), status: 'drawing', t: Date.now(), method: drawMethod(brief.outfit) }; writeJson('settings', settings); toStudio();
   let buf = pngBuf, conv = null;
   { const slot0 = slotFor(brief.outfit);
     if (!pngBuf && IMG_SERVICE() === 'mind' && existsSync(MANNEQUIN())) {
-      try { conv = isHoodieJob(slot0, brief.outfit) ? await hoodieCandidate(brief) : await mannequinCandidate(brief, slot0 === 'full' ? 'outfit' : slot0); } catch (e) {
+      try { conv = isHoodieJob(slot0, brief.outfit) ? await hoodieCandidate(brief) : slot0 === 'neck' ? await neckCandidate(brief) : await mannequinCandidate(brief, slot0 === 'full' ? 'outfit' : slot0); } catch (e) {
         if (/in time/.test(e.message)) { log('🎨 painter.buddy is still drawing it; press "Draw it again" in a few minutes to collect the picture'); throw new Error('painter.buddy is still drawing. Press "Draw it again" in a few minutes to collect it.'); }
         log('🎨 the green-mannequin way did not work (' + e.message + '), drawing it the classic way'); conv = null; } } }
   for (let attempt = 0; attempt < 2 && !conv; attempt++){
@@ -1366,11 +1604,15 @@ async function makeCandidate(brief, pngBuf){
   writeFileSync(path.join(LAB_DIR, brief.id + '.png'), Buffer.from(conv.sprite.split(',')[1], 'base64'));
   if (conv.hsMask) writeFileSync(path.join(LAB_DIR, brief.id + '-hs.png'), Buffer.from(conv.hsMask.split(',')[1], 'base64'));
   const layer = conv.layer || await cutLayerFor(brief, conv);
-  L.pending = { ...L.pending, status: 'ready', spec: conv.spec, fit: conv.fit, peeked: false, layer }; writeJson('settings', settings);
+  L.pending = { ...L.pending, status: 'drawing', spec: conv.spec, fit: conv.fit, peeked: false, layer }; writeJson('settings', settings);
+}
+function finishCandidate(brief, pngBuf){ const L = lab(); if (!L.pending) return;
+  L.pending = { ...L.pending, status: 'ready' }; writeJson('settings', settings);
   log('🎨 costume ready for her check:', brief.name, '|', brief.why); toStudio();
   toUI('studio-offer', { name: lab().surprise && !pngBuf ? null : brief.name, mine: !!pngBuf });
 }
 async function designCostume({ manual = false, want = '' } = {}){
+  if (minimized && !manual) return;
   if (labBusy) return; const L = lab();
   if (!manual) { if (L.pending || Date.now() - (L.lastRun || 0) < WEEK || unownedCostumes().length >= 2) return; }
   if (!IMG_KEY()) { if (manual) toStudio({ note: 'Add OPENAI_IMAGE_KEY to the .env file so I can draw costumes. Meanwhile you can load a picture you made yourself.' }); return; }
@@ -1392,17 +1634,21 @@ function approveCostume(){
   const dst = path.join(DIR, 'renderer', 'costumes'); writeFileSync(path.join(dst, p.id + '.png'), readFileSync(path.join(LAB_DIR, p.id + '.png')));
   try { writeFileSync(path.join(dst, p.id + '-hs.png'), readFileSync(path.join(LAB_DIR, p.id + '-hs.png'))); } catch { delete p.spec.hsMask; }
   const manPath = path.join(dst, 'costumes.json'); let man = {}; try { man = JSON.parse(readFileSync(manPath, 'utf8')); } catch {}
-  man[p.id] = { ...p.spec, name: p.name, series: p.series, why: p.why, made: 'mind', ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }; writeFileSync(manPath, JSON.stringify(man, null, 1));
+  man[p.id] = { ...p.spec, name: p.name, series: p.series, why: p.why, made: 'mind', ...(p.outfit ? { outfit: p.outfit } : {}), ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) }; writeFileSync(manPath, JSON.stringify(man, null, 1));
   if (p.remakeOf) { remakes()[p.remakeOf] = { costume: p.id, status: 'approved' }; }
   if (p.layer) try {                                               // a merch piece: it lives as a layer on the shared body
     const ld = path.join(DIR, 'renderer', 'layers'); mkdirSync(ld, { recursive: true });
     writeFileSync(path.join(ld, p.id + '.png'), readFileSync(path.join(LAB_DIR, p.id + '-layer.png')));
     const lp = path.join(ld, 'layers.json'); let lm = {}; try { lm = JSON.parse(readFileSync(lp, 'utf8')); } catch {}
-    lm[p.id] = { id: p.id, name: p.name, slot: p.layer.slot, file: `layers/${p.id}.png`, from: p.id, ...(p.layer.top ? { top: true } : {}), ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) };
+    lm[p.id] = { id: p.id, name: p.name, slot: p.layer.slot, file: `layers/${p.id}.png`, from: p.id, ...(p.layer.top ? { top: true } : {}), ...(p.outfit ? { outfit: p.outfit } : {}), ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) };
     writeFileSync(lp, JSON.stringify(lm, null, 1));
   } catch (e) { log('🎨 layer save failed:', e.message); }
   L.history = [...(L.history || []), { name: p.name, decision: 'approved', secret: L.surprise && !p.peeked && p.series !== 'Made By Me' && !p.remakeOf, ...(p.remakeOf ? { remake: true } : {}) }].slice(-12); L.pending = null; writeJson('settings', settings);
-  log('🎨 costume approved:', p.name); toUI('costumes-changed'); toStudio();
+  try { addTestCase(p); } catch (e) { log('🎨 could not add it to the wardrobe test set:', e.message); }
+  for (const f of ['-auto.png', '.json', '-src.png']) try { unlinkSync(path.join(FIX_DIR, p.id + f)); } catch {}   // a new picture: the old "as drawn" and edits go
+  for (const f of ['-edit.json']) try { const a = path.join(LAB_DIR, p.id + f); if (existsSync(a)) { mkdirSync(FIX_DIR, { recursive: true }); writeFileSync(path.join(FIX_DIR, p.id + '.json'), readFileSync(a)); } } catch {}   // her hand edits stay editable later
+  for (const [a, b] of [['-layer.auto.png', '-auto.png'], ['-src.png', '-src.png']]) try { const f = path.join(LAB_DIR, p.id + a); if (existsSync(f)) { mkdirSync(FIX_DIR, { recursive: true }); writeFileSync(path.join(FIX_DIR, p.id + b), readFileSync(f)); } } catch {}
+  log('🎨 costume approved:', p.name, p.edited ? '(she fixed it by hand: ' + p.edited + ')' : ''); toUI('costumes-changed', { id: p.id }); toStudio();
   if (p.remakeOf) { toUI('say', { text: `Your ${p.name} got a glow-up! ✨ Wear it from the Wardrobe.`, mood: 'beaming', action: 'jump', silent: true }); setTimeout(() => remakeNext(), 1500); return; }
   const secret = L.surprise && !p.peeked && p.series !== 'Made By Me' && !p.remakeOf;
   toUI('say', { text: secret ? 'Yay! A mystery costume just joined the blind box collection 🎁 Level up to find out what it is!' : `Yay! "${p.name}" is in the blind box collection now 🎁 Level up to win it!`, mood: 'beaming', action: 'jump', silent: true });
@@ -1419,7 +1665,9 @@ async function importCostume(){
   try { await makeCandidate(brief, readFileSync(r.filePaths[0])); } catch (e) { lab().pending = { ...brief, status: 'failed', error: e.message }; writeJson('settings', settings); toStudio(); }
 }
 // when a remake's drawing brief has been improved, the waiting card gets the new brief and fresh tries
-function freshBrief(p){ if (p?.remakeOf && OUTFIT_REMAKES[p.remakeOf] && p.outfit !== OUTFIT_REMAKES[p.remakeOf]) { p.outfit = OUTFIT_REMAKES[p.remakeOf]; p.tries = 0; writeJson('settings', settings); log('🎨 new drawing brief for', p.name, '- tries reset'); } }
+function freshBrief(p){
+  if (p && p.status === 'ready' && p.method !== drawMethod(p.outfit)) { p.method = drawMethod(p.outfit); p.tries = 0; writeJson('settings', settings); log('🎨 a better way to draw', p.name, '- tries reset'); }   // drawn the old way: fresh tries with the new way
+  if (p?.remakeOf && OUTFIT_REMAKES[p.remakeOf] && p.outfit !== OUTFIT_REMAKES[p.remakeOf]) { p.outfit = OUTFIT_REMAKES[p.remakeOf]; p.tries = 0; writeJson('settings', settings); log('🎨 new drawing brief for', p.name, '- tries reset'); } }
 function studioState(extra = {}){ const L = lab(), p0 = L.pending; freshBrief(p0); let raw = null, sprite = null;
   const hide = L.surprise && p0 && !p0.peeked && p0.series !== 'Made By Me' && !p0.remakeOf;                    // surprise mode: no picture, no name, until she peeks
   const p = hide ? { id: p0.id, status: p0.status, tries: p0.tries, error: p0.error, series: p0.series, hidden: true, checks: p0.status === 'ready' ? { face: true, fits: (p0.fit || 1) > .6, original: true } : null } : p0;
@@ -1428,7 +1676,105 @@ function studioState(extra = {}){ const L = lab(), p0 = L.pending; freshBrief(p0
   let look = null;                                                 // a layer item: show it on her real buddy, not the drawing Mind's picture
   if (!hide && p?.status === 'ready' && p.layer) try { const b = costumeList().find(c => c.id === 'base');
     look = { slot: p.layer.slot, top: !!p.layer.top, face: { L: b.L, R: b.R, mouth: b.mouth }, base: dataUrlOf(b.file), front: dataUrlOf(b.front), cups: dataUrlOf(b.cups), layer: 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-layer.png')).toString('base64') }; } catch {}
-  return { remakeLeft: remakeQueue().length, remakeBusy, pending: p, raw, sprite, look, surprise: !!L.surprise, service: IMG_SERVICE(), history: (L.history || []).map(h => h.secret && !h.remake && !/^(Flower|Crown|Wizard|Bowtie|Shades|Beanie)$/i.test(h.name) ? { ...h, name: 'Mystery costume' } : h), hasKey: !!IMG_KEY(), busy: labBusy, nextRun: (L.lastRun || 0) + WEEK, left: unownedCostumes().length, maxTries: MAX_TRIES, ...extra }; }
+  return { remakeLeft: remakeQueue().length, remakeBusy, pending: p, raw, sprite, look, surprise: !!L.surprise, service: IMG_SERVICE(), history: (L.history || []).map(h => h.secret && !h.remake && !/^(Flower|Crown|Wizard|Bowtie|Shades|Beanie)$/i.test(h.name) ? { ...h, name: 'Mystery costume' } : h), fixable: fixList().map(x => ({ id: x.id, name: x.name })), hasKey: !!IMG_KEY(), busy: labBusy, nextRun: (L.lastRun || 0) + WEEK, left: unownedCostumes().length, maxTries: MAX_TRIES, ...extra }; }
+// ---------- ✏️ FIX IT: her own editor for any wardrobe picture (the waiting card or anything she owns) ----------
+// Every tool keeps the drawing as painter.buddy made it ("as drawn") and stores her changes as a recipe on top (erase/restore mask,
+// move, size, tilt, in front or behind the headset), so undo, "back to as drawn" and later edits always work.
+const FIX_DIR = path.join(LAB_DIR, 'edits');
+let fixWin = null, fixTarget = null;
+const b64 = f => { try { return 'data:image/png;base64,' + readFileSync(f).toString('base64'); } catch { return null; } };
+const putPng = (f, u) => writeFileSync(f, Buffer.from(String(u).split(',')[1], 'base64'));
+function readJsonFile(f, d = null){ try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } }
+// every item she owns that has a picture she can fix: layers (hats, halos, neck items, glasses) and whole outfits (hoodies)
+function fixList(){ const out = [], seen = new Set(), owned = readJson('pet', {}) || {};
+  for (const l of layerList()) { seen.add(l.id); out.push({ id: l.id, name: l.name, type: 'layer', slot: l.slot }); }
+  for (const c of costumeList()) if (c.id !== 'base' && !c.body && !seen.has(c.id) && !RETIRED.has(c.id) && existsSync(path.join(DIR, 'renderer', c.file || ''))) out.push({ id: c.id, name: c.name, type: 'costume' });
+  return out; }
+const allRemakeItems = () => remakeItems();                            // same briefs as the remake queue, without the "already done" filter
+function outfitOf(entry){ if (entry?.outfit) return entry.outfit; const r = entry?.remakeOf && allRemakeItems().find(x => x.id === entry.remakeOf); return r?.outfit || null; }
+function fixData(t){
+  const base = costumeList().find(c => c.id === 'base') || {}, body = { base: dataUrlOf(base.file), front: dataUrlOf(base.front), cups: dataUrlOf(base.cups), face: { L: base.L, R: base.R, mouth: base.mouth } };
+  if (t.kind === 'pending') { const p = lab().pending; if (!p || p.status !== 'ready') return null; const id = p.id;
+    if (p.layer) { const auto = existsSync(path.join(LAB_DIR, id + '-layer.auto.png')) ? path.join(LAB_DIR, id + '-layer.auto.png') : path.join(LAB_DIR, id + '-layer.png');
+      return { mode: 'layer', id, name: p.name, slot: p.layer.slot, top: !!p.layer.top, autoTop: p.layer.autoTop ?? !!p.layer.top, orig: b64(auto), src: b64(path.join(LAB_DIR, id + '-src.png')), recipe: readJsonFile(path.join(LAB_DIR, id + '-edit.json')), body, issues: p.issues || [], canRedraw: !!IMG_KEY() && (p.fixTries || 0) < 3, redrawsLeft: 3 - (p.fixTries || 0), pending: true }; }
+    const auto = existsSync(path.join(LAB_DIR, id + '-auto.png')) ? path.join(LAB_DIR, id + '-auto.png') : path.join(LAB_DIR, id + '.png');
+    return { mode: 'sprite', id, name: p.name, orig: b64(auto), src: null, recipe: readJsonFile(path.join(LAB_DIR, id + '-edit.json')), body: { ...body, face: { L: p.spec?.L, R: p.spec?.R, mouth: p.spec?.mouth } }, issues: p.issues || [], canRedraw: !!IMG_KEY() && (p.fixTries || 0) < 3, redrawsLeft: 3 - (p.fixTries || 0), pending: true }; }
+  const it = fixList().find(x => x.id === t.id); if (!it) return null; mkdirSync(FIX_DIR, { recursive: true });
+  const busy = !!lab().pending, canRedraw = !!IMG_KEY() && !busy;
+  if (it.type === 'layer') { const l = layerList().find(x => x.id === it.id), cur = path.join(DIR, 'renderer', l.file), auto = path.join(FIX_DIR, l.id + '-auto.png');
+    if (!existsSync(auto)) writeFileSync(auto, readFileSync(cur));                         // the first time: what she has now is "as drawn"
+    const rec = readJsonFile(path.join(FIX_DIR, l.id + '.json'));
+    return { mode: 'layer', id: l.id, name: l.name, slot: l.slot, top: !!l.top, autoTop: rec?.autoTop ?? !!l.top, orig: b64(auto), src: b64(path.join(FIX_DIR, l.id + '-src.png')), recipe: rec, body, issues: [], canRedraw: canRedraw && !!outfitOf(l), redrawWhy: busy ? 'Finish the waiting card in the studio first.' : !outfitOf(l) ? 'I don\'t know how this one was described, so it can\'t be redrawn.' : '', redrawsLeft: 3 }; }
+  const c = costumeList().find(x => x.id === it.id), cur = path.join(DIR, 'renderer', c.file), auto = path.join(FIX_DIR, c.id + '-auto.png');
+  if (!existsSync(auto)) writeFileSync(auto, readFileSync(cur));
+  return { mode: 'sprite', id: c.id, name: c.name, orig: b64(auto), src: null, recipe: readJsonFile(path.join(FIX_DIR, c.id + '.json')), body: { ...body, face: { L: c.L, R: c.R, mouth: c.mouth } }, issues: [], canRedraw: canRedraw && !!outfitOf(c), redrawWhy: busy ? 'Finish the waiting card in the studio first.' : !outfitOf(c) ? 'I don\'t know how this one was described, so it can\'t be redrawn.' : '', redrawsLeft: 3 }; }
+function openFixit(t){ fixTarget = t;
+  if (fixWin && !fixWin.isDestroyed()) { fixWin.webContents.reload(); fixWin.show(); fixWin.focus(); return; }
+  fixWin = new BrowserWindow({ width: 980, height: 780, minWidth: 760, minHeight: 600, title: '✏️ Fix it', autoHideMenuBar: true, backgroundColor: '#0d1030', alwaysOnTop: true,
+    webPreferences: { preload: path.join(DIR, 'fixit-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
+  fixWin.loadFile(path.join(DIR, 'renderer', 'fixit.html')); fixWin.on('closed', () => { fixWin = null; }); }
+ipcMain.handle('fixit-load', () => fixTarget ? fixData(fixTarget) : null);
+ipcMain.handle('fixit-list', () => fixList());
+ipcMain.handle('fixit-save', (e, d = {}) => {
+  const t = fixTarget; if (!t || !d.picture) return { ok: false, error: 'nothing to save' };
+  const edits = String(d.summary || 'edited').slice(0, 200), rec = d.recipe ? JSON.stringify(d.recipe) : null;
+  try {
+    if (t.kind === 'pending') { const p = lab().pending; if (!p || p.status !== 'ready') return { ok: false, error: 'the card is gone' };
+      if (p.layer) { const lf = path.join(LAB_DIR, p.id + '-layer.png'), af = path.join(LAB_DIR, p.id + '-layer.auto.png');
+        if (!existsSync(af)) writeFileSync(af, readFileSync(lf)); if (p.layer.autoTop === undefined) p.layer.autoTop = !!p.layer.top;
+        putPng(lf, d.picture); if (d.sprite) putPng(path.join(LAB_DIR, p.id + '.png'), d.sprite); p.layer.top = !!d.top; }
+      else { const sf = path.join(LAB_DIR, p.id + '.png'), af = path.join(LAB_DIR, p.id + '-auto.png'); if (!existsSync(af)) writeFileSync(af, readFileSync(sf)); putPng(sf, d.picture); }
+      if (rec) writeFileSync(path.join(LAB_DIR, p.id + '-edit.json'), rec); else try { unlinkSync(path.join(LAB_DIR, p.id + '-edit.json')); } catch {}
+      p.edited = d.reset ? null : edits; p.peeked = true; writeJson('settings', settings); log('✏️ she fixed the waiting', p.name + ':', d.reset ? 'back to as drawn' : edits); toStudio(); return { ok: true }; }
+    const it = fixList().find(x => x.id === t.id); if (!it) return { ok: false, error: 'item not found' }; mkdirSync(FIX_DIR, { recursive: true });
+    if (it.type === 'layer') { const lp = path.join(DIR, 'renderer', 'layers', 'layers.json'), lm = readJsonFile(lp, {}), l = lm[it.id];
+      putPng(path.join(DIR, 'renderer', l.file), d.picture); if (d.top) l.top = true; else delete l.top; writeFileSync(lp, JSON.stringify(lm, null, 1));
+      const c = costumeList().find(x => x.id === it.id); if (c && d.sprite) putPng(path.join(DIR, 'renderer', c.file), d.sprite); }
+    else { const c = costumeList().find(x => x.id === it.id); putPng(path.join(DIR, 'renderer', c.file), d.picture); }
+    if (rec) writeFileSync(path.join(FIX_DIR, it.id + '.json'), rec); else try { unlinkSync(path.join(FIX_DIR, it.id + '.json')); } catch {}
+    log('✏️ she fixed', it.name + ':', d.reset ? 'back to as drawn' : edits); toUI('costumes-changed', { id: it.id }); return { ok: true };
+  } catch (e) { log('✏️ save failed:', e.message); return { ok: false, error: e.message }; } });
+// redraw with her reason: painter.buddy gets the reason in the drawing job, the same checks run, and the new card waits in the studio
+const FIX_REASONS = { floating: 'it floated above the head; it must sit ON the head, touching it, like a real one would',
+  cutoff: 'part of it was cut off by the edge of the picture; keep the whole item inside the picture with a margin',
+  gaps: 'there were see-through gaps between the item and the head; it must cover the head where it sits, with no gaps',
+  pink: 'there was a pink or magenta edge around it; the item itself must have no pink-magenta along its outline',
+  place: 'it was in the wrong place; follow the size and place in the instructions exactly',
+  size: 'it was the wrong size; follow the size in the instructions exactly',
+  colour: 'the colours were wrong; follow the colours in the description exactly',
+  shape: 'the shape looked wrong or messy; draw it clean and simple, exactly as described' };
+ipcMain.handle('fixit-redraw', async (e, { reasons = [], note = '' } = {}) => {
+  const t = fixTarget; if (!t) return { ok: false }; const why = [...reasons.map(r => FIX_REASONS[r]).filter(Boolean), String(note || '').trim().slice(0, 300)].filter(Boolean).join('; ');
+  if (!why) return { ok: false, error: 'Pick what was wrong first.' }; if (labBusy) return { ok: false, error: 'painter.buddy is busy with another drawing.' };
+  if (t.kind === 'pending') { const p = lab().pending; if (!p) return { ok: false, error: 'the card is gone' }; if ((p.fixTries || 0) >= 3) return { ok: false, error: 'No redraws left for this one: fix it by hand or skip it.' };
+    p.fixTries = (p.fixTries || 0) + 1; writeJson('settings', settings); labBusy = true; log('✏️ redraw with her reason:', p.name, '|', why); fixWin?.close();
+    makeCandidate({ id: p.id, name: p.name, series: p.series, why: p.why, outfit: p.outfit, fresh: true, fix: why, ...(p.remakeOf ? { remakeOf: p.remakeOf } : {}) })
+      .catch(err => { log('🎨 redraw failed:', err.message); lab().pending = { ...lab().pending, status: 'failed', error: err.message }; writeJson('settings', settings); toStudio(); })
+      .finally(() => { labBusy = false; const q = lab().pending; if (q) { q.fixTries = p.fixTries; writeJson('settings', settings); } });
+    openStudio(); return { ok: true }; }
+  if (lab().pending) return { ok: false, error: 'Finish the waiting card in the studio first.' };
+  const it = fixList().find(x => x.id === t.id), entry = it && (it.type === 'layer' ? layerList() : costumeList()).find(x => x.id === it.id), outfit = outfitOf(entry);
+  if (!outfit) return { ok: false, error: 'I don\'t know how this one was described, so it can\'t be redrawn.' };
+  const brief = { id: it.id, name: entry.name, series: 'Wardrobe remake', why: 'your ' + entry.name + ', redrawn the way you asked', outfit, fresh: true, fix: why, remakeOf: entry.remakeOf || it.id };
+  labBusy = true; log('✏️ redraw of her', entry.name, 'with her reason:', why); fixWin?.close();
+  makeCandidate(brief).catch(err => { log('🎨 redraw failed:', err.message); lab().pending = { ...brief, status: 'failed', error: err.message }; writeJson('settings', settings); toStudio(); }).finally(() => { labBusy = false; });
+  openStudio(); return { ok: true }; });
+ipcMain.on('fixit-close', () => fixWin?.close());
+// APPROVED = TEST CASE: every drawing she approves joins the wardrobe test set (its raw drawing + the automatic cut as the expected result),
+// so a later change to the cutting code can never quietly make an approved item worse. Her hand edits are noted, not tested.
+function addTestCase(p){
+  const raw = path.join(LAB_DIR, p.id + '-raw.png'); if (!existsSync(raw) || p.series === 'Made By Me') return;
+  const route = !p.layer ? (p.method === 'on-buddy' ? 'hood' : null) : p.layer.slot === 'neck' ? 'neck' : (p.layer.autoTop ?? p.layer.top) ? p.layer.slot : null; if (!route) return;   // the old drawing ways cannot be re-run
+  const T = path.join(DIR, 'test', 'wardrobe'), cid = p.id.replace(/^remake-/, '').replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'item'; mkdirSync(path.join(T, 'fixtures'), { recursive: true }); mkdirSync(path.join(T, 'expected'), { recursive: true });
+  writeFileSync(path.join(T, 'fixtures', cid + '.png'), readFileSync(raw));
+  const pick = (...fs) => fs.map(f => path.join(LAB_DIR, p.id + f)).find(f => existsSync(f));
+  if (route === 'hood') { writeFileSync(path.join(T, 'expected', cid + '-sprite.png'), readFileSync(pick('-auto.png', '.png'))); const hs = pick('-hs.png'); if (hs) writeFileSync(path.join(T, 'expected', cid + '-headset.png'), readFileSync(hs)); }
+  else writeFileSync(path.join(T, 'expected', cid + '-layer.png'), readFileSync(pick('-layer.auto.png', '-layer.png')));
+  if (p.look) writeFileSync(path.join(T, 'expected', cid + '.json'), JSON.stringify(p.look, null, 1));
+  const cf = path.join(T, 'cases.js'); let txt = ''; try { txt = readFileSync(cf, 'utf8'); } catch { return; }
+  const m = txt.match(/window\.WARDROBE_CASES = (\[[\s\S]*\]);/); if (!m) return; const cases = JSON.parse(m[1]).filter(c => c.id !== cid);
+  cases.push({ id: cid, route, ...(route !== 'hood' && route !== 'neck' ? { outfit: p.outfit } : {}), added: new Date().toISOString().slice(0, 10), ...(p.edited ? { handFixed: p.edited } : {}) });
+  writeFileSync(cf, txt.replace(m[0], 'window.WARDROBE_CASES = ' + JSON.stringify(cases, null, 1) + ';')); log('🧪 added to the wardrobe test set:', cid, '(' + route + ')'); }
 function toStudio(extra){ if (studio && !studio.isDestroyed()) studio.webContents.send('studio', studioState(extra)); }
 function openStudio(){
   if (studio && !studio.isDestroyed()) { studio.show(); studio.focus(); toStudio(); return; }
@@ -1451,13 +1797,15 @@ const RETIRED = new Set(['party']);                    // replaced by the party 
 const needsRedraw = id => !!OUTFIT_REMAKES[id] && !bundledRemakes()[id] && remakes()[id]?.status !== 'approved';
 const REMAKE_LIMIT = 10;
 const remakes = () => (settings.remakes ||= {});                       // itemId → { costume, status }
-function remakeQueue(){
-  const pet = readJson('pet', {}) || {}, done = remakes(), list = [];
+function remakeQueue(){ const done = remakes(), bundled = bundledRemakes();
+  return remakeItems().filter(x => !bundled[x.id] && (!done[x.id] || !['approved', 'kept-old'].includes(done[x.id].status))); }
+function remakeItems(){
+  const pet = readJson('pet', {}) || {}, list = [];
   Object.entries(REMAKE_ITEMS).forEach(([id, outfit]) => list.push({ id, name: id[0].toUpperCase() + id.slice(1), outfit }));
   Object.entries(OUTFIT_REMAKES).forEach(([id, outfit]) => list.push({ id, name: (costumeList().find(c => c.id === id) || {}).name || id, outfit }));
-  (pet.evo || []).forEach(o => { if (o.kind === 'halo') return; if (/band/.test(o.kind || '')) return list.push({ id: o.id, name: o.name, outfit: `a ${o.color || ''} headband called "${o.name}", worn on the head under the headset (not on the headset)${o.badge ? `, with a small ${o.badge} badge on it` : ''}`.replace(/\s+/g, ' ') }); list.push({ id: o.id, name: o.name, outfit: `a ${o.color || ''} ${o.kind || 'hat'} called "${o.name}"${o.badge ? ` with a small ${o.badge} badge on it` : ''}, worn on top of its head`.replace(/\s+/g, ' ') }); });
-  const bundled = bundledRemakes();
-  return list.filter(x => !bundled[x.id] && (!done[x.id] || !['approved', 'kept-old'].includes(done[x.id].status)));
+  (pet.evo || []).forEach(o => { if (o.kind === 'halo') return list.push({ id: o.id, name: o.name, outfit: `a glowing ${o.color || 'golden'} halo ring called "${o.name}", floating just above the top of the head${o.badge ? `, with a tiny ${o.badge} charm hanging from it` : ''}`.replace(/\s+/g, ' ') });   // halos get their own drawing too
+    if (/band/.test(o.kind || '')) return list.push({ id: o.id, name: o.name, outfit: `a ${o.color || ''} headband called "${o.name}", worn on the head under the headset (not on the headset)${o.badge ? `, with a small ${o.badge} badge on it` : ''}`.replace(/\s+/g, ' ') }); list.push({ id: o.id, name: o.name, outfit: `a ${o.color || ''} ${o.kind || 'hat'} called "${o.name}"${o.badge ? ` with a small ${o.badge} badge on it` : ''}, worn on top of its head`.replace(/\s+/g, ' ') }); });
+  return list;
 }
 // remakes that ship with the app (costumes.json entries with "remakeOf"), unless she chose to keep the old look
 const bundledRemakes = () => { const m = {}; [...costumeList(), ...layerList()].forEach(c => { if (c.remakeOf && remakes()[c.remakeOf]?.status !== 'kept-old') m[c.remakeOf] = c.id; }); return m; };
@@ -1479,6 +1827,7 @@ ipcMain.on('studio', (e, { op, want } = {}) => {
   if (op === 'surprise-on' || op === 'surprise-off') { lab().surprise = op === 'surprise-on'; writeJson('settings', settings); toStudio(); }
   if (op === 'remake') remakeNext();
   if (op === 'skip-remake') { const p = lab().pending; if (p?.remakeOf) { remakes()[p.remakeOf] = { status: 'kept-old' }; lab().pending = null; writeJson('settings', settings); toStudio(); setTimeout(() => remakeNext(), 800); return; } }
+  if (op === 'fixit') openFixit({ kind: 'pending' }); if (op === 'fixit-item' && want) openFixit({ kind: 'owned', id: String(want) });
   if (op === 'approve') approveCostume(); if (op === 'skip') skipCostume(); if (op === 'retry') retryCostume(); if (op === 'import') importCostume();
   if (op === 'design') designCostume({ manual: true, want: String(want || '').trim().slice(0, 200) }); if (op === 'close') studio?.close(); if (op === 'open') openStudio();
   if (op === 'try') { const p = lab().pending; if (p?.spec) { let u = null; try { u = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '.png')).toString('base64'); } catch {} let hu = null; try { hu = 'data:image/png;base64,' + readFileSync(path.join(LAB_DIR, p.id + '-hs.png')).toString('base64'); } catch {}
@@ -1519,6 +1868,8 @@ ipcMain.on('wake-me', () => wakeUp(false));
 
 async function tick(){
   const idle = powerMonitor.getSystemIdleTime();
+  if (minimized) { if (!uiStatus.presenting) for (const r of reminders.due()) fireReminder(r);
+    if (Date.now() - meetSync.last > (meetSync.ok ? 60 : 20) * 60_000) syncMeetings(false); return; }   // still keeps her meetings up to date   // standby: only her reminders (meetings come from meetingCheck)
   if (!sleeping && idle >= IDLE_MIN * 60 && !uiStatus.presenting) goSleep(Date.now() - idle * 1000);
   else if (sleeping && manualNap && idle >= IDLE_MIN * 60) { manualNap = false; if (dozing) { dozing = false; sleptAt = Date.now() - idle * 1000; } }   // you really went away: wake normally (with a welcome back) when you return
   else if (!sleeping && DOZE_MIN > 0 && settings.doze !== false && idle < 60 && Date.now() - (uiStatus.touched || 0) > DOZE_MIN * (deepFocus.on ? 4 : 1) * 60_000 &&
@@ -1550,7 +1901,7 @@ function fireReminder(r){
   if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
   if (r.kind !== 'meeting' && /\b(rundown|agenda|meetings? today|today'?s meetings|jadwal)\b/i.test(r.text)) { meetingRundown(r, soft); return; }
   const say = r.say || (soft ? `Psst. Reminder: ${r.text}.` : `Hey! Reminder: ${r.text}.`);
-  toUI('alert', { kind: r.kind === 'meeting' ? 'meeting' : 'reminder', id: r.id, text: r.text, say: soft && r.kind === 'meeting' ? `Psst. ${r.text} in about 10 minutes.` : say, soft: soft || mute, mute, startingNow: loud, repeat: r.repeat || null });
+  peekForAlert(); toUI('alert', { kind: r.kind === 'meeting' ? 'meeting' : 'reminder', id: r.id, text: r.text, say: soft && r.kind === 'meeting' ? `Psst. ${r.text} in about 10 minutes.` : say, soft: soft || mute, mute, startingNow: loud, repeat: r.repeat || null });
   log('⏰', soft ? 'softly reminded:' : 'reminded:', r.text);
 }
 async function meetingRundown(r, soft){
@@ -1558,7 +1909,7 @@ async function meetingRundown(r, soft){
   const { access, list } = parseSchedule(text); addMeetings(list);
   const say = !access ? `Reminder: ${r.text}. I couldn't peek at your calendar this time.` : !list.length ? 'Morning rundown: no more meetings today. Clear skies!'
     : `Today's meetings: ${list.slice(0, 5).map(m => `${m.title} at ${fmtTime(m.at)}`).join(', ')}.`;
-  toUI('alert', { kind: 'reminder', id: r.id, text: r.text, say: soft ? 'Psst. ' + say : say, soft, repeat: r.repeat || null });
+  peekForAlert(); toUI('alert', { kind: 'reminder', id: r.id, text: r.text, say: soft ? 'Psst. ' + say : say, soft, repeat: r.repeat || null });
 }
 function addMeetings(list){ let n = 0; for (const m of list) for (const x of meetingReminders(m, ALERT_MIN)) if (reminders.add(x.at, x.text, { key: x.key, kind: 'meeting', say: x.say, startingNow: !!x.startingNow })) n++; return n; }
 async function syncMeetings(manual = false){
@@ -1599,10 +1950,10 @@ async function meetingCheck(){
       const who = ev.attendees.length ? ` with ${ev.attendees.slice(0, 3).join(', ')}${ev.attendees.length > 3 ? ' and others' : ''}` : '';
       if (mins <= 1.5 && mins > -2 && !alerted.has(k2)){ alerted.add(k2); alerted.add(k1);
         if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
-        toUI('alert', { kind: 'meeting', text: ev.title, join: ev.join, link: ev.link, say: `${ev.title} is starting now! Go go go!`, mood: 'excited', startingNow: true, endsAt: ev.end ? ev.end.getTime() : null }); }
+        peekForAlert(); toUI('alert', { kind: 'meeting', text: ev.title, join: ev.join, link: ev.link, say: `${ev.title} is starting now! Go go go!`, mood: 'excited', startingNow: true, endsAt: ev.end ? ev.end.getTime() : null }); }
       else if (mins <= ALERT_MIN && mins > 1.5 && !alerted.has(k1)){ alerted.add(k1);
         if (sleeping) { sleeping = false; manualNap = false; dozing = false; uiStatus.touched = Date.now(); toUI('wake'); }
-        toUI('alert', { kind: 'meeting', text: ev.title, join: ev.join, link: ev.link, say: `Heads up! ${ev.title} in ${Math.round(mins)} minutes${who}.` }); }
+        peekForAlert(); toUI('alert', { kind: 'meeting', text: ev.title, join: ev.join, link: ev.link, say: `Heads up! ${ev.title} in ${Math.round(mins)} minutes${who}.` }); }
     }
   } catch (e){ log('calendar check failed:', e.message); if (/expired/.test(e.message)) toUI('say', { text: 'My Google sign-in expired. Right-click me to connect again.', mood: 'worried', silent: true }); }
 }

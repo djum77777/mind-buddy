@@ -628,5 +628,251 @@
   "why": "your Space Explorer, redrawn in the new style",
   "made": "mind",
   "remakeOf": "astronaut"
+ },
+ "remake-maltese-morning-scar": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Maltese Morning Scarf",
+  "series": "Wardrobe remake",
+  "why": "your Maltese Morning Scarf, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "evo:maltese-morning-scarf-lnha"
+ },
+ "remake-lavender-cloud-bow": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Lavender Cloud Bow",
+  "series": "Wardrobe remake",
+  "why": "your Lavender Cloud Bow, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "evo:lavender-cloud-bow"
+ },
+ "remake-soft-mint-halo": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Soft Mint Halo",
+  "series": "Wardrobe remake",
+  "why": "your Soft Mint Halo, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "evo:soft-mint-halo"
+ },
+ "remake-coral-scarf": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Coral Scarf",
+  "series": "Wardrobe remake",
+  "why": "your Coral Scarf, redrawn in the new style",
+  "made": "mind",
+  "remakeOf": "evo:coral-scarf"
+ },
+ "remake-cherry-blossom-wreat": {
+  "L": {
+   "c": [
+    241.4,
+    391.5
+   ],
+   "rx": 53.7,
+   "ry": 72
+  },
+  "R": {
+   "c": [
+    407.4,
+    385.6
+   ],
+   "rx": 67.1,
+   "ry": 77.2
+  },
+  "mouth": [
+   314.8,
+   502
+  ],
+  "mic": [
+   307,
+   628.7
+  ],
+  "tone": "#2581e8",
+  "tips": [
+   [
+    677.6,
+    158.2
+   ],
+   [
+    760,
+    253.2
+   ],
+   [
+    777,
+    374.1
+   ]
+  ],
+  "front": "costumes/base-front.png",
+  "cups": "costumes/base-cups.png",
+  "body": true,
+  "name": "Cherry Blossom Wreath",
+  "series": "Wardrobe remake",
+  "why": "your Cherry Blossom Wreath, redrawn in the new style",
+  "made": "mind",
+  "outfit": "a cherry flowers called \"Cherry Blossom Wreath\" with a small 🏮 badge on it, worn on top of its head",
+  "remakeOf": "evo:cherry-blossom-wreath"
  }
 }

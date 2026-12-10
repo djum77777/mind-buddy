@@ -250,7 +250,11 @@ window.cutMannequin = async function(rawUrl, baseUrl, slot, outfit = ''){
     for (let k = 1; k < gr.comps.length; k++) if (gr.comps[k].n > big) big = gr.comps[k].n;
     for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (!k || touch[k]) continue; const x = i % W;
       for (const j of [x > 0 ? i - 1 : i, x < W - 1 ? i + 1 : i, i >= W ? i - W : i, i < N - W ? i + W : i]) { const r = d[j * 4], gg = d[j * 4 + 1], b = d[j * 4 + 2]; if (Math.min(r, b) > 195 && Math.min(r, b) - 2.2 * gg > 60) { touch[k] = 1; break; } } }
-    for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (k && !touch[k] && gr.comps[k].n < Math.min(big * .03, N * .004)) { green[i] = 0; item[i] = 1; kk[i] = -99; } } }
+    let bk = 0; for (let k = 1; k < gr.comps.length; k++) if (gr.comps[k].n === big) bk = k;
+    const mg = [0, 0, 0]; let mc = 0; for (let i = 0; i < N; i += 7) if (gr.lab[i] === bk) { mg[0] += d[i * 4]; mg[1] += d[i * 4 + 1]; mg[2] += d[i * 4 + 2]; mc++; } for (let c = 0; c < 3; c++) mg[c] /= Math.max(1, mc);
+    const isl = new Float64Array(gr.comps.length * 3); for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (k) { isl[k * 3] += d[i * 4]; isl[k * 3 + 1] += d[i * 4 + 1]; isl[k * 3 + 2] += d[i * 4 + 2]; } }
+    const likeMannequin = k => { const n = gr.comps[k].n, r = isl[k * 3] / n, g = isl[k * 3 + 1] / n, b = isl[k * 3 + 2] / n; return Math.abs(r - b) < 30 && g > 1.7 * Math.max(r, b, 1); };   // pure chroma green (lit or in shadow) is the stand-in peeking through a gap; an item never has pure green (her brief says so), a gem leans blue or yellow
+    for (let i = 0; i < N; i++){ const k = gr.lab[i]; if (k && !touch[k] && gr.comps[k].n < Math.min(big * .03, N * .004) && !likeMannequin(k)) { green[i] = 0; item[i] = 1; kk[i] = -99; } } }
   if (nm < N * .15) throw new Error('the background is not magenta');
   // the item: the big piece plus anything at least 10% of its size (crumbs, sparkles and burst marks go)
   const er = new Uint8Array(N); for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++){ const i = y * W + x; if (item[i] && item[i - 2] && item[i + 2] && item[i - 2 * W] && item[i + 2 * W]) er[i] = 1; }
@@ -267,10 +271,12 @@ window.cutMannequin = async function(rawUrl, baseUrl, slot, outfit = ''){
   // pink-tinted pixels joined (through other pink-tinted pixels) to the background or to a near-magenta patch: that is background showing through
   const pk = i => { const r0 = d[i * 4], g0 = d[i * 4 + 1], b0 = d[i * 4 + 2]; return Math.min(r0, b0) - g0 > 22 || (b0 - g0 > 12 && r0 - g0 > 30); };
   const nearBg = new Uint8Array(N), q = []; for (let i = 0; i < N; i++) if (magM[i]) { nearBg[i] = 1; q.push(i); }
-  for (let h = 0; h < q.length; h++) { const i = q[h], x = i % W; for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N && !nearBg[j] && pk(j)) { nearBg[j] = 1; q.push(j); } }   // a small pink gem inside the item is neither
+  const depth = new Uint8Array(N);
+  for (let h = 0; h < q.length; h++) { const i = q[h], x = i % W; if (depth[i] >= 5) continue; for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N && !nearBg[j] && pk(j)) { nearBg[j] = 1; depth[j] = depth[i] + 1; q.push(j); } }   // a thin edge band only: lavender or pink items keep their colour   // a small pink gem inside the item is neither
   for (let i = 0; i < N; i++){ let a = keep[i] && item[i] ? 1 : keep[i] ? Math.max(0, Math.min(1, 1 - kk[i] / 40)) : 0; if (a && !soft[i]) a *= .6;
     { const r0 = d[i * 4], g0 = d[i * 4 + 1], b0 = d[i * 4 + 2];
-      if (a && !pinkItem && (Math.min(r0, b0) - g0 > 22 || (b0 - g0 > 12 && r0 - g0 > 30)) && (nearBg[i] || nearM(i))) pend[i] = 1;   // tinted by the magenta: rebuilt below from the solid colour next to it
+      const mixed = Math.min(r0, b0) - g0 > 22 || (b0 - g0 > 12 && r0 - g0 > 30), magentaish = b0 > r0 * .85 && Math.min(r0, b0) - g0 > 30;
+      if (a && (nearBg[i] || nearM(i)) && (pinkItem ? magentaish && nearBg[i] : mixed)) pend[i] = 1;   // a pink item keeps its pink; only its magenta-tinted outline is rebuilt   // tinted by the magenta: rebuilt below from the solid colour next to it
       else if (a && Math.min(r0, b0) > 140 && Math.min(r0, b0) - g0 > 45 && !soft[i]) a *= .25; }   // pink item: only trim the outer fringe
     const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2]; if (kk[i] === -99) { /* the item's own green: leave its colour alone */ } else if (a && gg > Math.max(r, b)) d[i * 4 + 1] = Math.max(r, b);          // take the green glow off the edge
     else if (a && a < 1 && Math.min(r, b) - 2.2 * gg > -40) { const t = Math.max(gg, Math.min(r, b) * .6); d[i * 4] = Math.min(r, Math.max(t, r - 60)); d[i * 4 + 2] = Math.min(b, t); }   // and the magenta one
@@ -286,13 +292,20 @@ window.cutMannequin = async function(rawUrl, baseUrl, slot, outfit = ''){
       const f = [F[i * 3] - M[0], F[i * 3 + 1] - M[1], F[i * 3 + 2] - M[2]], c = [d[i * 4] - M[0], d[i * 4 + 1] - M[1], d[i * 4 + 2] - M[2]], ff = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
       let a = ff > 1 ? (c[0] * f[0] + c[1] * f[1] + c[2] * f[2]) / ff : 0; a = Math.max(0, Math.min(1, a)); a = a < .4 ? 0 : Math.min(1, (a - .4) / .5);
       d[i * 4] = F[i * 3]; d[i * 4 + 1] = F[i * 3 + 1]; d[i * 4 + 2] = F[i * 3 + 2]; d[i * 4 + 3] = Math.min(d[i * 4 + 3], Math.round(255 * a)); } }
+  // LOST CHECK: how much of what painter.buddy drew as the item (not green, not magenta) ended up see-through: holes punched by the cut itself
+  let lostN = 0, itemN = 0; for (let i = 0; i < N; i++) if (er[i] && core[i]) { itemN++; if (d[i * 4 + 3] < 128) lostN++; }
   g.putImageData(img, 0, 0);
   // line up: same width as our body, same left edge and bottom
   const S = 896, base = await load(baseUrl), bc = canvas(S, S), bg = bc.getContext('2d', { willReadFrequently: true }); bg.drawImage(base, 0, 0, S, S);
   const bd = bg.getImageData(0, 0, S, S).data; let bx0 = S, bx1 = 0, by1 = 0; for (let i = 0; i < S * S; i++) if (bd[i * 4 + 3] > 60) { const x = i % S, y = (i / S) | 0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y > by1) by1 = y; }
   const s = (bx1 - bx0) / (gx1 - gx0), tx = bx0 - gx0 * s, ty = by1 - gy1 * s;
   let lc = canvas(S, S), lg = lc.getContext('2d'); lg.imageSmoothingQuality = 'high'; lg.drawImage(c, tx, ty, W * s, H * s);
-  let fitNote = '';
+  // SOURCE for the Fix it editor's restore brush: everything painter.buddy drew that is not plainly background or stand-in, uncleaned,
+  // lined up exactly like the cut. Restoring paints from this, so a piece the cut wrongly removed can be brought back by hand.
+  let srcC = canvas(S, S); { const rc = canvas(W, H), rg2 = rc.getContext('2d', { willReadFrequently: true }); rg2.drawImage(im, 0, 0); const ri = rg2.getImageData(0, 0, W, H), rd = ri.data;
+    for (let i = 0; i < N; i++){ const r = rd[i * 4], gg = rd[i * 4 + 1], b = rd[i * 4 + 2]; if (gg - Math.max(r, b) > 45 || (Math.min(r, b) > 195 && Math.min(r, b) - 2.2 * gg > 60)) rd[i * 4 + 3] = 0; }
+    rg2.putImageData(ri, 0, 0); const sg0 = srcC.getContext('2d'); sg0.imageSmoothingQuality = 'high'; sg0.drawImage(rc, tx, ty, W * s, H * s); }
+  let fitNote = '', fitOff = 0;
   // FIT CHECK (head pieces): measured from the hats she approved. If the drawing came out too small, too big, too low or off-centre,
   // move it, and nudge its size by at most ±12% (a wrongly shaped hat needs a redraw, not a big resize), so its lower edge sits where a hat of that kind belongs on our head.
   if (slot === 'head') {
@@ -304,17 +317,24 @@ window.cutMannequin = async function(rawUrl, baseUrl, slot, outfit = ''){
       if (x1 > x0) {
         const lows = []; for (let x = Math.round(x0 + (x1 - x0) * .2); x <= x1 - (x1 - x0) * .2; x++) for (let y = S - 1; y >= 0; y--) if (on(x, y)) { lows.push(y); break; }
         lows.sort((a, b) => a - b); const brim = lows[lows.length >> 1] || 0, cx = (x0 + x1) / 2, w = x1 - x0;
-        const k = Math.max(.88, Math.min(1.12, T.w / w)), off = Math.abs(brim - T.brim) > 12 || Math.abs(cx - T.cx) > 25 || Math.abs(k - 1) > .08;
+        // SMALL NUDGES ONLY: painter.buddy drew it ON our head, so the parts the head hides (the back of a ring, the inside of a hat) were never drawn.
+        // Moving it far would show those missing parts as empty gaps, leave it floating, or push it off the picture. So it moves at most
+        // MAX_MOVE px; a drawing that sits further from where its kind belongs is reported (fitOff) and the quality gate has it redrawn.
+        const MAX_MOVE = 30, clampM = v => Math.max(-MAX_MOVE, Math.min(MAX_MOVE, v));
+        const k = Math.max(.88, Math.min(1.12, T.w / w)), dy = clampM(T.brim - brim), dx = clampM(T.cx - cx);
+        fitOff = Math.round(Math.max(Math.abs(T.brim - brim), Math.abs(T.cx - cx)) - MAX_MOVE); if (fitOff < 0) fitOff = 0;
+        const off = Math.abs(brim - T.brim) > 12 || Math.abs(cx - T.cx) > 25 || Math.abs(k - 1) > .08;
         if (off) { const fc = canvas(S, S), fg = fc.getContext('2d'); fg.imageSmoothingQuality = 'high';
-          fg.translate(T.cx, T.brim); fg.scale(k, k); fg.translate(-cx, -brim); fg.drawImage(lc, 0, 0); lc = fc; lg = fg;
-          fitNote = `${kind} hat refitted: width ${w}→${Math.round(w * k)}, lower edge y ${brim}→${T.brim}, centre x ${Math.round(cx)}→${T.cx}`; }
+          fg.translate(cx + dx, brim + dy); fg.scale(k, k); fg.translate(-cx, -brim); fg.drawImage(lc, 0, 0); lc = fc; lg = fg;
+          { const fs2 = canvas(S, S), q = fs2.getContext('2d'); q.imageSmoothingQuality = 'high'; q.translate(cx + dx, brim + dy); q.scale(k, k); q.translate(-cx, -brim); q.drawImage(srcC, 0, 0); srcC = fs2; }
+          fitNote = `${kind} hat nudged: width ${w}→${Math.round(w * k)}, lower edge y ${brim}→${brim + dy}, centre x ${Math.round(cx)}→${Math.round(cx + dx)}` + (fitOff ? ` (drawn ${fitOff + MAX_MOVE} px from the usual spot; not moved further)` : ''); }
         else fitNote = `${kind} hat fits as drawn`;
       }
     }
   }
   if (slot === 'outfit' && !/wings?|halo|cape|cloak/i.test(outfit)) fitOutfit(lc, bd, S);                     // hoodies: no second mic or antennae, and no see-through gaps inside the hood
   const sc = canvas(S, S), sg = sc.getContext('2d'); sg.drawImage(bc, 0, 0); sg.drawImage(lc, 0, 0);
-  return { layer: lc.toDataURL('image/png'), sprite: sc.toDataURL('image/png'), pixels: Math.round(n * s * s), scale: Math.round(s * 1000) / 1000, fit: fitNote };
+  return { layer: lc.toDataURL('image/png'), sprite: sc.toDataURL('image/png'), pixels: Math.round(n * s * s), scale: Math.round(s * 1000) / 1000, fit: fitNote, fitOff, source: srcC.toDataURL('image/png'), lost: Math.round(lostN / Math.max(1, itemN) * 1000) / 1000 };
 };
 
 // ---- HOODIES as one picture: painter.buddy draws the hoodie ON the real buddy (no face) on magenta. The app only removes the
@@ -352,6 +372,20 @@ window.cutHoodie = async function(rawUrl, baseUrl, baseHsUrl){
     d[i * 4 + 3] = Math.round(a * 255); }
   { const on = new Uint8Array(M); for (let i = 0; i < M; i++) if (d[i * 4 + 3] > 128) on[i] = 1; const rg = regions(on, S, S); let top = 0; for (let k = 1; k < rg.comps.length; k++) top = Math.max(top, rg.comps[k].n);
     const keep = new Uint8Array(M); for (let i = 0; i < M; i++){ const k = rg.lab[i]; if (k && rg.comps[k].n >= top * .02) keep[i] = 1; } const kg = grow(keep, S, S, 3); for (let i = 0; i < M; i++) if (!kg[i]) d[i * 4 + 3] = 0; }
+  // CLEAN EDGES: where the item's soft edge (knit fuzz, fur, feathers) blends into the magenta, the pixel is part item, part background.
+  // Give it the colour of the nearest solid part of the item and only as much see-through as the mix says: no pink or white rim.
+  { const bgM = new Uint8Array(M); for (let i = 0; i < M; i++) if (d[i * 4 + 3] < 128) bgM[i] = 1;
+    const band = grow(bgM, S, S, 6), Mc = [255, 0, 255], pend = new Uint8Array(M);
+    for (let i = 0; i < M; i++){ if (!band[i] || d[i * 4 + 3] < 8) continue;   /* half see-through edge pixels too */ const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2]; if (Math.min(r, b) - g > 22 || (b - g > 12 && r - g > 30)) pend[i] = 1; }
+    const F = new Float32Array(M * 3), has = new Uint8Array(M);
+    for (let i = 0; i < M; i++) if (d[i * 4 + 3] > 200 && !pend[i]) { has[i] = 1; F[i * 3] = d[i * 4]; F[i * 3 + 1] = d[i * 4 + 1]; F[i * 3 + 2] = d[i * 4 + 2]; }
+    for (let it = 0; it < 5; it++){ const add = []; for (let i = 0; i < M; i++){ if (has[i] || !pend[i]) continue; const x = i % S; let c = 0, r = 0, g = 0, b = 0;
+        for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, i - S, i + S]) if (j >= 0 && j < M && has[j]) { c++; r += F[j * 3]; g += F[j * 3 + 1]; b += F[j * 3 + 2]; }
+        if (c) add.push([i, r / c, g / c, b / c]); } for (const [i, r, g, b] of add) { has[i] = 2; F[i * 3] = r; F[i * 3 + 1] = g; F[i * 3 + 2] = b; } if (!add.length) break; }
+    for (let i = 0; i < M; i++){ if (!pend[i]) continue; if (!has[i]) { d[i * 4 + 3] = 0; continue; }
+      const f0 = F[i * 3] - Mc[0], f1 = F[i * 3 + 1] - Mc[1], f2 = F[i * 3 + 2] - Mc[2], ff = f0 * f0 + f1 * f1 + f2 * f2;
+      let a = ff > 1 ? ((d[i * 4] - Mc[0]) * f0 + (d[i * 4 + 1] - Mc[1]) * f1 + (d[i * 4 + 2] - Mc[2]) * f2) / ff : 0; a = Math.max(0, Math.min(1, a)); if (a < .25) a = 0;
+      d[i * 4] = F[i * 3]; d[i * 4 + 1] = F[i * 3 + 1]; d[i * 4 + 2] = F[i * 3 + 2]; d[i * 4 + 3] = Math.min(d[i * 4 + 3], Math.round(255 * a)); } }
   og.putImageData(img, 0, 0);
   // the microphone is always our real one: painter.buddy sometimes leaves off the orange foam or draws its own, so the base's mic foam goes back on top
   { const mic = new Uint8Array(M); for (let i = 0; i < M; i++){ const r = base.d[i * 4], g = base.d[i * 4 + 1], b = base.d[i * 4 + 2]; if (base.d[i * 4 + 3] > 150 && r > 170 && g > 60 && g < 190 && b < 110) mic[i] = 1; }
@@ -425,4 +459,93 @@ window.cutBg = async function(src){
     g.putImageData(img, 0, 0); }
   const S = 768, o = canvas(S, S), s = Math.min(S / W, S / H); o.getContext('2d').drawImage(c, (S - W * s) / 2, (S - H * s) / 2, W * s, H * s); return o.toDataURL('image/png');
 };
+
+// ---- NECK ITEMS (scarf, necklace, collar, bow tie) drawn on the real buddy: after cutHoodie has lined the picture up with our buddy,
+// keep only what painter.buddy ADDED around the neck, as a layer that sits under the mic, so it can be worn together with a hat.
+window.layerFromOnBuddy = async function(spriteUrl, baseUrl, baseHsUrl){
+  const S = 896, M = S * S, px = async u => { const im = await load(u), c = canvas(S, S), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, S, S); return g.getImageData(0, 0, S, S).data; };
+  const sp = await px(spriteUrl), bs = await px(baseUrl), bh = baseHsUrl ? await px(baseHsUrl) : null;
+  const blue = (d, i) => d[i * 4 + 2] > d[i * 4] + 60 && d[i * 4 + 2] - d[i * 4 + 1] > 25 && d[i * 4 + 2] > 120;
+  const orange = (d, i) => d[i * 4] > 170 && d[i * 4 + 1] > 60 && d[i * 4 + 1] < 190 && d[i * 4 + 2] < 110;
+  const ball0 = new Uint8Array(M), hs0 = new Uint8Array(M), mic0 = new Uint8Array(M); let n0 = 0, sx = 0, sy = 0;
+  for (let i = 0; i < M; i++){ if (bs[i * 4 + 3] > 150 && blue(bs, i)) { ball0[i] = 1; n0++; sx += i % S; sy += (i / S) | 0; } if (bh && bh[i * 4 + 3] > 128) hs0[i] = 1; if (bs[i * 4 + 3] > 150 && orange(bs, i)) mic0[i] = 1; }
+  const cy = sy / n0, R = Math.sqrt(n0 / Math.PI), ball = grow(ball0, S, S, 4), hsZ = grow(hs0, S, S, 7), micZ = grow(mic0, S, S, 5), item = new Uint8Array(M);
+  // the item's own colour, learned from the clear parts of it (away from our headset): soft colours like mint or grey stay item even next to the headset
+  let ir = 0, ig = 0, ib = 0, ic = 0;
+  for (let i = 0; i < M; i += 3){ if (sp[i * 4 + 3] < 200 || hsZ[i] || ball[i] || micZ[i] || ((i / S) | 0) < cy + R * .3) continue;
+    if (bs[i * 4 + 3] < 60 || Math.hypot(sp[i * 4] - bs[i * 4], sp[i * 4 + 1] - bs[i * 4 + 1], sp[i * 4 + 2] - bs[i * 4 + 2]) > 70) { ir += sp[i * 4]; ig += sp[i * 4 + 1]; ib += sp[i * 4 + 2]; ic++; } }
+  const mic1 = grow(mic0, S, S, 1), recol = new Uint8Array(M);
+  const itemCol = ic > 200 ? [ir / ic, ig / ic, ib / ic] : null, likeItem = i => itemCol && Math.hypot(sp[i * 4] - itemCol[0], sp[i * 4 + 1] - itemCol[1], sp[i * 4 + 2] - itemCol[2]) < 70;
+  const body = grow((() => { const m = new Uint8Array(M); for (let i = 0; i < M; i++) if (bs[i * 4 + 3] > 60) m[i] = 1; return m; })(), S, S, 10);
+  for (let i = 0; i < M; i++){ if (sp[i * 4 + 3] < 128) continue;
+    if (bs[i * 4 + 3] < 60 && body[i] && ((i / S) | 0) > cy) { item[i] = 1; continue; }   // just outside OUR outline: keep what was drawn there, or a crack shows between the item and our ball
+    const r = sp[i * 4], g = sp[i * 4 + 1], b = sp[i * 4 + 2], mx = Math.max(r, g, b), sat = (mx - Math.min(r, g, b)) / (mx + 1);
+    if (ball[i] && (blue(sp, i) || (b > r + 25 && b > g + 10 && sat > .35))) continue;   // our ball, its shine and the antennae (not the item's own cool shadows)
+    if (hsZ[i] && sat < .25 && !likeItem(i)) continue;                    // the edges of painter.buddy's own headset (not the item's own soft colour)
+    if (micZ[i] && orange(sp, i)) { if (mic1[i] || !itemCol) continue; recol[i] = 1; item[i] = 1; continue; }   // painter.buddy's slightly bigger foam: ours covers most of it; the rest becomes the item behind it
+    if (bs[i * 4 + 3] < 60 || Math.hypot(r - bs[i * 4], g - bs[i * 4 + 1], b - bs[i * 4 + 2]) > 70) item[i] = 1; }
+  // pieces of the item: around the neck (below the middle of the ball), at least 2% of the biggest one
+  const rg = regions(item, S, S), cyOf = new Float64Array(rg.comps.length); for (let i = 0; i < M; i++) if (rg.lab[i]) cyOf[rg.lab[i]] += (i / S) | 0;
+  let big = 0; for (let k = 1; k < rg.comps.length; k++) { cyOf[k] /= rg.comps[k].n; if (cyOf[k] > cy + R * .2) big = Math.max(big, rg.comps[k].n); }
+  const out = new ImageData(S, S); let n = 0;
+  for (let i = 0; i < M; i++){ const k = rg.lab[i]; if (!k || cyOf[k] <= cy + R * .2 || rg.comps[k].n < Math.max(150, big * .02)) continue; n++; for (let c = 0; c < 4; c++) out.data[i * 4 + c] = recol[i] && c < 3 ? Math.round(itemCol[c] * .85) : sp[i * 4 + c]; }
+  const c = canvas(S, S); c.getContext('2d').putImageData(out, 0, 0);
+  return { layer: c.toDataURL('image/png'), pixels: n };
+};
+
+
+// ---- LOOK CHECK (used by the app before she sees a new drawing, and by the wardrobe test set): the item on our buddy, as she'd see it.
+// cracks = see-through slits where the item meets our buddy; pinkRim = share of the outline tinted by the magenta background.
+const img = u => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('cannot load picture')); i.src = u; });
+async function holesOf(urls){
+  const SMALL = 448, N = SMALL, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d', { willReadFrequently: true });
+  for (const u of urls) g.drawImage(await img(u), 0, 0, N, N); return g.getImageData(0, 0, N, N).data; }
+// cracks: thin see-through slits and notches (up to ~8 px wide) that closing the outline would fill, compared with our plain buddy alone
+function cracksOf(d){ const SMALL = 448, N = SMALL, M = N * N, on = new Uint8Array(M); for (let i = 0; i < M; i++) if (d[i * 4 + 3] >= 128) on[i] = 1;
+  const step = (m, grow) => { const o = new Uint8Array(M); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){ let v = grow ? 0 : 1;
+      for (let dy = -2; dy <= 2 && (grow ? !v : v); dy++) for (let dx = -2; dx <= 2; dx++){ const X = x + dx, Y = y + dy; const w = X >= 0 && Y >= 0 && X < N && Y < N ? m[Y * N + X] : 0; if (grow && w) { v = 1; break; } if (!grow && !w) { v = 0; break; } }
+      o[y * N + x] = v; } return o; };
+  const closed = step(step(on, true), false); const c = new Uint8Array(M); for (let i = 0; i < M; i++) if (closed[i] && !on[i]) c[i] = 1; return c; }
+window.lookCheck = async function(pics, baseUrl = '../../renderer/costumes/base.png'){ const SMALL = 448;
+  const plain = cracksOf(await holesOf([baseUrl])), d = await holesOf([baseUrl, pics.layer || pics.sprite]), now = cracksOf(d), M = SMALL * SMALL;
+  // only where the item meets OUR buddy (within ~8 px of its outline): a fuzzy outer edge (fur, feathers) is not a crack
+  const bd = await holesOf([baseUrl]), near = new Uint8Array(M), N0 = SMALL;
+  for (let y = 0; y < N0; y++) for (let x = 0; x < N0; x++){ if (bd[(y * N0 + x) * 4 + 3] < 128) continue; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++){ const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N0 && Y < N0) near[Y * N0 + X] = 1; } }
+  let cracks = 0, pink = 0, edge = 0;
+  for (let i = 0; i < M; i++){ if (now[i] && !plain[i] && near[i]) cracks++;
+    if (d[i * 4 + 3] < 30) continue; const N = SMALL; if (![i - 1, i + 1, i - N, i + N].some(j => j >= 0 && j < M && d[j * 4 + 3] < 30)) continue;
+    edge++; const pk = j => Math.min(d[j * 4], d[j * 4 + 2]) - d[j * 4 + 1] > 35 && d[j * 4] > 150 && d[j * 4 + 2] > d[j * 4] * .8;   // magenta-ish: as blue as it is red (a light-pink item is not)
+    if (pk(i)) { const x = i % N, y = (i / N) | 0, mg = j => Math.min(d[j * 4], d[j * 4 + 2]) - d[j * 4 + 1]; let inner = 0, sum = 0;   // more magenta than the item just inside it: a rim, not the item's own pink
+      for (const [dx, dy] of [[4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const j = Y * N + X; if (d[j * 4 + 3] > 240) { inner++; sum += mg(j); } }
+      const innerPink = inner ? (mg(i) - sum / inner < 25) : 1; if (inner && !innerPink) { pink++; if (window.__mark) window.__marks.pink.push(i); } } }
+  if (window.__mark) { window.__marks = { cracks: [], pink: [] }; for (let i = 0; i < M; i++) if (now[i] && !plain[i] && near[i]) window.__marks.cracks.push(i); }
+  // CUT OFF BY THE PICTURE EDGE: solid item pixels on the outermost rows/columns mean part of it is missing (it was drawn or moved off the picture)
+  let clipped = 0; for (let t = 0; t < SMALL; t++) for (const i of [t, (SMALL - 1) * SMALL + t, t * SMALL, t * SMALL + SMALL - 1]) if (d[i * 4 + 3] > 128) clipped++;
+  return { cracks, pinkRim: pink / Math.max(1, edge), clipped };
+}
+
+
+// ---- FOOD ART: one item painter.buddy drew on flat magenta → a clean see-through picture, cropped to the item, 256 px square
+window.cutFood = async function(rawUrl){
+  const im = await load(rawUrl), W = im.naturalWidth, H = im.naturalHeight, N = W * H, c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+  const img = g.getImageData(0, 0, W, H), d = img.data, M = [0, 0, 0]; let mc = 0;
+  for (const [x, y] of [[3, 3], [W - 4, 3], [3, H - 4], [W - 4, H - 4]]) { const i = (y * W + x) * 4; M[0] += d[i]; M[1] += d[i + 1]; M[2] += d[i + 2]; mc++; } for (let k = 0; k < 3; k++) M[k] /= mc;
+  if (!(Math.min(M[0], M[2]) > 170 && M[1] < 110)) throw new Error('the background is not magenta');
+  const solid = new Uint8Array(N);
+  for (let i = 0; i < N; i++){ const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], dist = Math.hypot(r - M[0], gg - M[1], b - M[2]);
+    let a = dist < 40 ? 0 : dist > 120 ? 1 : (dist - 40) / 80;
+    if (a > 0 && a < 1) { for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.max(0, Math.min(255, Math.round((d[i * 4 + k] - (1 - a) * M[k]) / a))); }   // take the magenta out of soft edges
+    d[i * 4 + 3] = Math.round(a * 255); if (a > .9) solid[i] = 1; }
+  // the item: the biggest piece plus anything at least 10% of it (crumbs and sparkles go)
+  const rg = regions(solid, W, H); let big = 0; for (let k = 1; k < rg.comps.length; k++) big = Math.max(big, rg.comps[k].n);
+  if (big < N * .02) throw new Error('no item in the picture');
+  const keep = new Uint8Array(N); for (let i = 0; i < N; i++){ const k = rg.lab[i]; if (k && rg.comps[k].n >= big * .1) keep[i] = 1; }
+  const near = grow(keep, W, H, 3); let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let i = 0; i < N; i++){ if (!near[i]) { d[i * 4 + 3] = 0; continue; } if (d[i * 4 + 3] > 20) { const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  g.putImageData(img, 0, 0);
+  const side = Math.max(x1 - x0, y1 - y0) * 1.08, S = 256, o = canvas(S, S), og = o.getContext('2d'); og.imageSmoothingQuality = 'high';
+  og.drawImage(c, (x0 + x1) / 2 - side / 2, (y0 + y1) / 2 - side / 2, side, side, 0, 0, S, S);
+  return o.toDataURL('image/png');
+};
+
 })();

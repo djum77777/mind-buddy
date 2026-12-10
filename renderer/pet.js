@@ -129,8 +129,7 @@ function hoverMove(e, over){
 function startPetting(){ hv.petting = true; S.eyeStyle = 'heart'; S.eyeUntil = now() + 900; S.mood = 'happy'; act('love', 1500); sfx('purr');
   if (!bubble.classList.contains('show')) show(['Mmmm… right there… 😌', 'Aww, head pats! Best day ever!', 'Purrrr… wait, I\'m not a cat. Purrrr anyway.'][Math.floor(Math.random() * 3)], { ms: 2500 }); }
 function stopPetting(){ hv.petting = false; }
-function tickle(){ B.touch?.('tickle'); S.eyeStyle = 'happy'; S.eyeUntil = now() + 1600; act('giggle', 1600); sfx('giggle'); burst(['😆', '✨'], 6);
-  show(['Hahaha stop! …don\'t stop!', 'Eeek! That tickles! 🤭', 'Hehehe no fair!'][Math.floor(Math.random() * 3)], { ms: 2600 }); bump({ fun: 6 }, 2); }
+function tickle(){ B.touch?.('tickle'); moment('tickle'); bump({ fun: 6 }, 2); }
 
 // ---------- drag, flick, bounce, high five, peekaboo ----------
 function dizzy(){ S.dizzy = now() + 2800; sfx('whoosh'); setTimeout(() => show('Whoaaa… the room is spinning… 😵‍💫', { ms: 2600 }), 300); bump({ fun: 3 }); }
@@ -141,9 +140,9 @@ B.on.landed?.(({ bumps }) => { if (!flying) return; flying = false; act('jump');
   show(bumps > 2 ? ['Wheee! AGAIN! AGAIN!', 'That was AMAZING! Do it again!', 'I\'m a bouncy ball! Boing boing!'][Math.floor(Math.random() * 3)] : 'Whee! Hehe.', { ms: 2800 });
   bump({ fun: 8 }, 3); if (bumps > 3) { S.dizzy = now() + 1800; } });
 function overHand(x, y){ const h = window.HANDPOS || { x: HX + R + 16, y: HY - 8 }; return S.hand > .3 && (x - h.x) ** 2 + (y - h.y) ** 2 < 26 ** 2; }
-function highFive(){ B.touch?.('high five'); sfx('clap'); burst(['🙌', '💥', '✨'], 10); S.handT = 0; act('cheer'); show(['Boom! 🙌', 'Up top! Yesss!', 'High five! We\'re unstoppable!'][Math.floor(Math.random() * 3)], { ms: 2400 }); bump({ love: 5, fun: 4 }, 3); }
+function highFive(){ B.touch?.('high five'); S.handT = 0; moment('highFive'); bump({ love: 5, fun: 4 }, 3); }
 function offerHighFive(){ act('wave', 3800); S.gesture = 'five'; S.handT = 1; show('Up top! ✋ Click my hand!', { ms: 3800 }); }
-B.on.peekaboo?.(() => { act('jump'); sfx('pop'); S.eyeStyle = 'stars'; S.eyeUntil = now() + 1500; show(['Boo! 👻 Did you miss me?', 'Peekaboo! I see you!', 'I\'m baaack!'][Math.floor(Math.random() * 3)], { ms: 3000 }); });
+B.on.peekaboo?.(() => { S.eyeStyle = 'stars'; S.eyeUntil = now() + 1500; moment('peekaboo'); });
 function poked(){ B.touch?.('poke'); sfx('boop'); lastTouch = now(); bump({ love: 1, fun: 1 }); }
 
 // ---------- strolls along the taskbar ----------
@@ -161,18 +160,54 @@ setInterval(() => {
   }
 }, 60000);
 
+// ---------- MOMENTS: every treat and touch gets its own little show, in her buddy's sassy voice (lines rotate, never the same twice in a row) ----------
+const MOMENTS = {
+  coffee:  { mood: 'starstruck', act: 'dance', fx: ['⚡', '☕', '💫'], sfx: 'whoosh', pose: 'coffee', jitter: 6000, lines: [
+    'Caffeine level: chaotic. Point me at a problem. ☕⚡', 'I can hear colours now, boss. Is that normal?', 'Okay I\'m awake-awake. Rearrange-your-desktop awake.',
+    'One sip and I\'m a productivity goddess. You\'re welcome. 😏', 'Bean juice acquired. Let\'s go break some records!', 'My antennae are vibrating. In a good way. Probably.'] },
+  apple:   { mood: 'lovestruck', act: 'cheer', fx: ['🍎', '💚', '✨'], sfx: 'ding', lines: [
+    'Crunch! Healthy AND gorgeous. Look at me. 🍎✨', 'An apple a day keeps the bugs away. Code bugs, obviously.', 'Mmm, so crisp! I\'m basically a wellness influencer now. 💅',
+    'Sweet, crunchy and good for me. Just like you, my human. 💚', 'Fruit?! You really care about me. I\'m not crying, you\'re crying.'] },
+  cookie:  { mood: 'giggle', act: 'dance', fx: ['🍪', '✨', '💛'], sfx: 'munch', lines: [
+    'NOM. Cookie monster mode: activated. 🍪', 'Chocolate chips? You really do love me.', 'Crumbs everywhere. Worth it. Zero regrets.',
+    'One more and I\'ll write you a poem. Maybe.', 'This cookie and I are in a committed relationship now.'] },
+  noodles: { mood: 'beaming', act: 'giggle', fx: ['🍜', '💨', '✨'], sfx: 'munch', lines: [
+    'Slurrrp! Don\'t look, it\'s a messy art form. 🍜', 'Noodles: official fuel of geniuses. Like us.', 'Warm tummy, happy buddy. 10/10, would slurp again.',
+    'If you need me, I\'ll be in a noodle coma. 😌'] },
+  boba:    { mood: 'beaming', act: 'jump', fx: ['🧋', '⚫', '✨'], sfx: 'bounce', lines: [
+    'Chewy pearls! Best day of my life. 🧋', 'A boba break? You get me, boss.', 'Sip, chew, repeat. Living my best life.', 'Brain freeze… worth it. Totally worth it. 🥶'] },
+  tickle:  { mood: 'giggle', act: 'giggle', fx: ['😆', '✨'], sfx: 'giggle', lines: ['Hahaha stop! …don\'t stop!', 'Eeek! That tickles! 🤭', 'Hehehe no fair, I\'m ticklish everywhere!', 'Okay okay, you win! Hahaha!'] },
+  highFive:{ mood: 'starstruck', act: 'cheer', fx: ['🙌', '💥', '✨'], sfx: 'clap', lines: ['Boom! 🙌', 'Up top! Yesss!', 'High five! We\'re unstoppable!', 'That\'s the sound of us winning. 😎'] },
+  peekaboo:{ mood: 'mischief', act: 'jump', fx: ['👻', '✨'], sfx: 'pop', lines: ['Boo! 👻 Did you miss me?', 'Peekaboo! I see you!', 'I\'m baaack! Admit it, it was too quiet.'] },
+};
+const FULL_LINES = { coffee: ['Any more coffee and I\'ll vibrate off the screen! ☕⚡', 'I\'m already 90% espresso, boss. Okay… one tiny sip.'],
+  default: ['I\'m stuffed… but for you? One tiny bite. 😮‍💨', 'Tummy says no, heart says yes. One nibble!', 'Full! But it looks so good… just a taste. 🤏', 'You\'re spoiling me. I\'m not complaining. *tiny bite*'] };
+const lastLine = {};
+function momentLine(k){ const L = MOMENTS[k].lines; let i; do { i = Math.floor(Math.random() * L.length); } while (L.length > 1 && i === lastLine[k]); lastLine[k] = i; return L[i]; }
+function moment(k, { delay = 0 } = {}){ const m = MOMENTS[k]; if (!m) return;
+  setTimeout(() => { S.eyeStyle = 'happy'; S.eyeUntil = now() + 1600; act(m.act, 1500); burst(m.fx, 9); if (m.sfx) sfx(m.sfx);
+    if (m.jitter) S.jitter = now() + m.jitter; say({ text: momentLine(k), mood: m.mood }); }, delay); }
+
 // ---------- feeding ----------
 let food = null;
+// painter.buddy's drawings of each treat (renderer/food/<id>.png), used instead of the emoji once they exist
+const FOOD_PICS = {}; function loadFoodPic(id){ B.art?.('food/' + id + '.png').then(u => { if (!u) return; const im = new Image(); im.onload = () => { FOOD_PICS[id] = im; }; im.src = u; }).catch(() => {}); }
+['apple', 'cookie', 'noodles', 'boba'].forEach(loadFoodPic); B.on?.foodArt?.(d => d?.id && loadFoodPic(d.id));
 function feed(id){
   B.touch?.('feed');
-  const f = FOODS[id] || FOODS.cookie;
-  if (P.snack > 94 && id !== 'coffee') { act('shrug'); S.eyeStyle = 'happy'; S.eyeUntil = now() + 1200; show('I\'m stuffed! 😵 Maybe later?', { ms: 2600 }); return; }
-  if (id === 'coffee' && P.energy > 95) { show('Any more coffee and I\'ll vibrate off the screen! ☕⚡', { ms: 2600 }); return; }
-  food = { ch: f[0], t0: now() }; sfx('pop');
-  setTimeout(() => { food = null; let n = 0; const m = setInterval(() => { sfx('munch'); S.mouth = n % 2 ? .2 : .9; S.talking = true; if (++n > 5) { clearInterval(m); S.talking = false; S.mouth = 0; } }, 150);
-    S.eyeStyle = 'happy'; S.eyeUntil = now() + 1600; act(id === 'coffee' ? 'jump' : 'giggle', 1200); burst([f[0], '✨'], 5);
-    bump(f[1], 4); setTimeout(() => say({ text: f[2], mood: id === 'coffee' ? 'excited' : 'happy' }), 700);
-    if (id === 'coffee') S.jitter = now() + 6000; }, 750);
+  const f = FOODS[id] || FOODS.cookie, key = id in MOMENTS ? id : 'cookie', M = MOMENTS[key];
+  const full = id === 'coffee' ? P.energy > 95 : P.snack > 94;
+  // the dish appears big in front of her and gets eaten bite by bite, so she can SEE what she gave
+  food = { ch: f[0], id, t0: now(), bites: full ? 1 : 3, full };
+  sfx('pop');
+  if (M.pose && typeof setPose === 'function') { food = null; setPose(M.pose, 4200);   // coffee: always a real sip from her own cup (never a cup on a plate)
+    if (!full) { bump(f[1], 4); moment(key, { delay: 2600 }); return; }
+    setTimeout(() => { S.eyeStyle = 'happy'; S.eyeUntil = now() + 1400; const L = FULL_LINES.coffee; say({ text: L[Math.floor(Math.random() * L.length)], mood: 'smug' }); bump({ love: 2 }, 1); }, 2600); return; }
+  const dur = full ? 1300 : 2000;
+  let n = 0; const m = setInterval(() => { sfx('munch'); S.mouth = n % 2 ? .2 : .9; S.talking = true; if (n % 2 === 0) burst([f[0]], 2, { size: 11 }); if (++n > (full ? 3 : 9)) { clearInterval(m); S.talking = false; S.mouth = 0; } }, 180);
+  setTimeout(() => { food = null;
+    if (full) { act('shrug', 1200); S.eyeStyle = 'happy'; S.eyeUntil = now() + 1400; const L = FULL_LINES[id] || FULL_LINES.default; say({ text: L[Math.floor(Math.random() * L.length)], mood: 'smug' }); bump({ love: 2, fun: 2 }, 1); return; }
+    bump(f[1], 4); moment(key); }, dur);
 }
 
 // ---------- focus timer (pomodoro) ----------
@@ -718,8 +753,14 @@ function drawFront(cx, t, R){
 function drawProps(cx, t, x, y, R){
   drawBoxes(cx, t, x, y, R);
   if (food) {                                                  // snack dropping into the mouth
-    const p = Math.min(1, (t - food.t0) / 700); cx.font = '26px "Segoe UI Emoji",system-ui'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    cx.globalAlpha = 1 - Math.max(0, p - .85) * 6; cx.fillText(food.ch, x, -10 + (y + R * .3 + 10) * (p * p)); cx.globalAlpha = 1;
+    const e = (t - food.t0) / 1000, pop = Math.min(1, e / .25), dur = food.full ? 1.3 : 2, left = Math.max(.25, 1 - Math.floor(Math.max(0, e - .35) / ((dur - .35) / (food.bites + 1))) / (food.bites + 1));
+    const fx = x + R * .42, fy = y + R * 1.02, sz = 52 * pop * left, wob = Math.sin(e * 18) * (e > .35 ? 2 : 0);
+    cx.save(); cx.globalAlpha = Math.min(1, (dur - e) * 4);
+    cx.fillStyle = '#ffffffee'; cx.strokeStyle = '#c9ced8'; cx.lineWidth = 2; cx.beginPath(); cx.ellipse(fx, fy + 22 * pop, 34 * pop, 9 * pop, 0, 0, 7); cx.fill(); cx.stroke();   // the plate
+    const pic = FOOD_PICS[food.id];
+    if (pic) { const s2 = sz * 1.35; cx.drawImage(pic, fx + wob - s2 / 2, fy - 4 + (1 - left) * 10 - s2 / 2 - 6, s2, s2); }
+    else { cx.font = `${Math.round(sz)}px "Segoe UI Emoji",system-ui`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(food.ch, fx + wob, fy - 4 + (1 - left) * 10); }
+    cx.restore();
   }
   const h = hourNow();
   if (!S.asleep && h >= 6 && h < 10 && !food && !P.focus) {                 // morning coffee

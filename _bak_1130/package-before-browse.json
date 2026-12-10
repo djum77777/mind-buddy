@@ -1,0 +1,21 @@
+{
+  "name": "minds-buddy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A fun talking-head desk buddy for Windows, powered by your Mind (Minds by Animoca Brands).",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "mind": "node mind.mjs",
+    "test": "node test/unit.test.mjs && node test/initiative.test.mjs && node test/music.test.mjs && node test/relay.test.mjs && node test/arcade-design.test.mjs && node test/dreams.test.mjs && node test/evolution.test.mjs && node test/drawing.test.mjs && node test/presentation.test.mjs && node test/reminders.test.mjs && node test/showoff.test.mjs && node test/weather.test.mjs && node test/research.test.mjs && node test/memory.test.mjs && node test/wardrobe.test.mjs",
+    "wardrobe:approve": "node test/wardrobe.test.mjs --approve"
+  },
+  "dependencies": {
+    "@animocabrands/minds-client-lib": "^0.1.7"
+  },
+  "devDependencies": {
+    "@animocabrands/minds-cli": "latest",
+    "electron": "^39.0.0"
+  }
+}

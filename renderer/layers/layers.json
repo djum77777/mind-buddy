@@ -103,5 +103,49 @@
   "from": "remake-angel",
   "top": true,
   "remakeOf": "angel"
+ },
+ "remake-maltese-morning-scar": {
+  "id": "remake-maltese-morning-scar",
+  "name": "Maltese Morning Scarf",
+  "slot": "neck",
+  "file": "layers/remake-maltese-morning-scar.png",
+  "from": "remake-maltese-morning-scar",
+  "remakeOf": "evo:maltese-morning-scarf-lnha"
+ },
+ "remake-lavender-cloud-bow": {
+  "id": "remake-lavender-cloud-bow",
+  "name": "Lavender Cloud Bow",
+  "slot": "head",
+  "file": "layers/remake-lavender-cloud-bow.png",
+  "from": "remake-lavender-cloud-bow",
+  "top": true,
+  "remakeOf": "evo:lavender-cloud-bow"
+ },
+ "remake-soft-mint-halo": {
+  "id": "remake-soft-mint-halo",
+  "name": "Soft Mint Halo",
+  "slot": "halo",
+  "file": "layers/remake-soft-mint-halo.png",
+  "from": "remake-soft-mint-halo",
+  "top": true,
+  "remakeOf": "evo:soft-mint-halo"
+ },
+ "remake-coral-scarf": {
+  "id": "remake-coral-scarf",
+  "name": "Coral Scarf",
+  "slot": "neck",
+  "file": "layers/remake-coral-scarf.png",
+  "from": "remake-coral-scarf",
+  "remakeOf": "evo:coral-scarf"
+ },
+ "remake-cherry-blossom-wreat": {
+  "id": "remake-cherry-blossom-wreat",
+  "name": "Cherry Blossom Wreath",
+  "slot": "head",
+  "file": "layers/remake-cherry-blossom-wreat.png",
+  "from": "remake-cherry-blossom-wreat",
+  "top": true,
+  "outfit": "a cherry flowers called \"Cherry Blossom Wreath\" with a small 🏮 badge on it, worn on top of its head",
+  "remakeOf": "evo:cherry-blossom-wreath"
  }
 }

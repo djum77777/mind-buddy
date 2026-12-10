@@ -29,6 +29,9 @@
   #needs.show{opacity:1;transform:translateX(-50%) scale(1)}
   #lis{position:absolute;left:50%;bottom:6px;transform:translateX(-50%) translateY(6px);display:flex;gap:6px;align-items:center;white-space:nowrap;background:#ff7a2f;color:#fff;border-radius:99px;padding:4px 11px 4px 9px;font-size:12px;font-weight:800;box-shadow:0 3px 10px #0005;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:6}
   #lis.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  body.bubble-only > *:not(#bubble):not(#tail){visibility:hidden !important}   /* minimized: only the reminder bubble shows */
+  #minBtn{position:absolute;z-index:30;width:24px;height:24px;padding:0;border:2px solid #fff;border-radius:50%;background:#1d2240e6;color:#fff;font:800 16px/18px system-ui;cursor:pointer;opacity:0;transform:scale(.6);transition:opacity .15s,transform .15s;pointer-events:none;box-shadow:0 2px 8px #0006}
+  #minBtn.show{opacity:1;transform:scale(1);pointer-events:auto} #minBtn:hover{background:#ff7a2f}
   #lis i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff;animation:lisp 1s infinite}
   @keyframes lisp{0%,100%{transform:scale(.6);opacity:.6}50%{transform:scale(1.15);opacity:1}}
   #needs .n{display:flex;align-items:center;gap:2px}#needs .bar{width:22px;height:5px;border-radius:9px;background:#ffffff30;overflow:hidden}#needs .bar i{display:block;height:100%;border-radius:9px}
@@ -44,6 +47,7 @@
 <div id="bubble"></div><div id="tail"></div>
 <canvas id="cv" width="560" height="460"></canvas>
 <div id="lis"><i></i><span>Listening…</span></div>
+<button id="minBtn" title="Hide me (bring me back from the tray icon or Ctrl+Alt+B)">–</button>
 <div id="ask"><input id="askIn" placeholder="Ask me anything… (Esc to close)" maxlength="2000"></div>
 <div id="chip"></div>
 <div id="needs"></div>

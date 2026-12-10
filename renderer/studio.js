@@ -2,6 +2,8 @@
 const S = window.studio || { state: async () => ({ pending: null, hasKey: false, left: 1, nextRun: Date.now() + 864e5, history: [] }), op: o => console.log('op', o), on: () => {} };
 const $ = id => document.getElementById(id), esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const when = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const ISSUE = s => String(s).replace(/(\d+) px of white cracks/, 'white gaps where it meets the head').replace(/pink rim on (\d+)% of the outline/, 'a pink edge around it').replace(/cut off by the picture edge.*/, 'part of it is cut off');
+const issues = p => (p.issues?.length ? `<div class="note">⚠️ I couldn't get it perfect after 3 drawings: ${p.issues.map(ISSUE).map(esc).join(', ')}. Press <b>✏️ Fix it</b> to touch it up, or redraw it with the reason.</div>` : '') + (p.edited ? `<div class="outfit" style="margin-top:6px">✏️ You touched it up: ${esc(p.edited)}</div>` : '');
 function render(st){
   window.__look = st.look || null;
   const p = st.pending, v = $('view');
@@ -10,7 +12,7 @@ function render(st){
   $('sur').onchange = e => S.op(e.target.checked ? 'surprise-on' : 'surprise-off');
   if (p && p.status === 'drawing') v.innerHTML = `<div class="card" style="text-align:center"><div class="spin"></div><div class="name">${p.hidden ? 'A secret costume' : esc(p.name)}</div><div class="why">${p.hidden ? '🤫' : esc(p.why)}</div><div class="outfit">Drawing it now… painter.buddy can take up to 15 minutes. You can close this window; I'll tell you when it's ready.</div></div>`;
   else if (p && p.status === 'ready' && p.remakeOf) v.innerHTML = `<div class="card"><img class="pic" src="${st.raw || st.sprite}" ${st.look ? 'data-look="1"' : ''}><div><span class="name">${esc(p.name)}</span><span class="series">· wardrobe remake</span></div>
-    <div class="why">✨ ${esc(p.why)}</div><div class="btns"><button class="ok" data-op="approve">✅ Use the new look</button><button data-op="try">🪞 Try it on</button>
+    <div class="why">✨ ${esc(p.why)}</div>${issues(p)}<div class="btns"><button class="ok" data-op="approve">✅ Use the new look</button><button data-op="try">🪞 Try it on</button><button class="go" data-op="fixit">✏️ Fix it</button>
     <button data-op="retry" ${(p.tries || 0) >= st.maxTries ? 'disabled' : ''}>🔄 Draw it again (${Math.max(0, st.maxTries - (p.tries || 0))} left)</button><button data-op="skip-remake">Keep my old one</button></div>
     <div class="outfit" style="margin-top:8px">${st.remakeLeft} item${st.remakeLeft === 1 ? '' : 's'} left to remake. The next one starts when you choose.</div></div>`;
   else if (p && p.status === 'ready' && p.hidden) v.innerHTML = `<div class="card" style="text-align:center"><div style="font-size:84px;line-height:1.1">🎁</div><div class="name">A secret costume is ready</div>
@@ -19,8 +21,8 @@ function render(st){
     <div class="btns" style="justify-content:center"><button class="ok" data-op="approve">✅ Approve without looking</button><button data-op="retry" ${(p.tries || 0) >= st.maxTries || !st.hasKey ? 'disabled' : ''}>🔄 Draw another (${Math.max(0, st.maxTries - (p.tries || 0))} left)</button><button data-op="skip">✕ Skip it</button></div>
     <div class="btns" style="justify-content:center"><button data-op="peek" style="background:#ffffff10;font-weight:500">👀 Peek (spoils the surprise)</button></div></div>`;
   else if (p && p.status === 'ready') v.innerHTML = `<div class="card"><img class="pic" src="${st.raw || st.sprite}" ${st.look ? 'data-look="1"' : ''}><div><span class="name">${esc(p.name)}</span><span class="series">· ${esc(p.series)}</span></div>
-    <div class="why">💡 ${esc(p.why)}</div><div class="outfit">${esc(p.outfit)}</div>
-    <div class="btns"><button class="ok" data-op="approve">✅ Approve: add to blind boxes</button><button data-op="try">🪞 Try it on</button>
+    <div class="why">💡 ${esc(p.why)}</div><div class="outfit">${esc(p.outfit)}</div>${issues(p)}
+    <div class="btns"><button class="ok" data-op="approve">✅ Approve: add to blind boxes</button><button data-op="try">🪞 Try it on</button><button class="go" data-op="fixit">✏️ Fix it</button>
     <button data-op="retry" ${(p.tries || 0) >= st.maxTries || !st.hasKey || p.series === 'Made By Me' ? 'disabled' : ''}>🔄 Draw it again (${Math.max(0, st.maxTries - (p.tries || 0))} left)</button><button data-op="skip">✕ Not this one</button></div></div>`;
   else if (p && p.status === 'failed') v.innerHTML = `<div class="card"><div class="name">${p.hidden ? 'A secret costume' : esc(p.name)}</div><div class="note">That didn't work: ${esc(p.error)}</div>
     <div class="btns"><button class="go" data-op="retry" ${!st.hasKey ? 'disabled' : ''}>🔄 Try again</button><button data-op="skip">✕ Skip it</button></div></div>`;
@@ -28,9 +30,12 @@ function render(st){
     ${st.remakeLeft ? `<div class="outfit" style="margin-top:10px">👒 <b>Wardrobe remake:</b> ${st.remakeLeft} of your hats and accessories can be redrawn in the new style.</div>` : ''}
     <div class="btns">${st.remakeLeft ? `<button class="go" data-op="remake" ${!st.hasKey || st.busy ? 'disabled' : ''}>👒 Remake my wardrobe</button>` : ''}<button class="go" data-op="design" ${!st.hasKey || st.busy ? 'disabled' : ''}>✨ Design one now</button><button data-op="import">📁 Use my own picture</button></div>
     <div style="display:flex;gap:8px;margin-top:12px"><input id="want" maxlength="200" placeholder="Or ask for one thing: a red knitted bobble hat" style="flex:1;min-width:0;padding:9px 12px;border-radius:10px;border:1px solid #ffffff33;background:#ffffff14;color:inherit;font:inherit" ${!st.hasKey || st.busy ? 'disabled' : ''}><button class="go" data-op="want" ${!st.hasKey || st.busy ? 'disabled' : ''}>🎩 Draw this</button></div></div>`;
+  v.insertAdjacentHTML('beforeend', st.fixable?.length ? `<div class="card"><div class="name" style="font-size:17px">✏️ Fix one of my items</div><div class="outfit" style="margin:6px 0 10px">Erase, restore, move, resize or redraw anything you own. Your buddy updates as soon as you save.</div>
+    <div style="display:flex;gap:8px"><select id="fixPick" style="flex:1;min-width:0;padding:9px 12px;border-radius:10px;border:1px solid #ffffff33;background:#1b1f4a;color:inherit;font:inherit">${st.fixable.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select><button class="go" data-op="fixit-item">✏️ Fix it</button></div></div>` : '');
   $('hist').innerHTML = st.history?.length ? '<b>Your past answers</b><br>' + st.history.slice().reverse().map(h => `${h.decision === 'approved' ? '✅' : '✕'} ${esc(h.name)}`).join('<br>') : 'Your answers help your Mind design costumes you\'ll love.';
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-op]'); if (!b || b.disabled) return;
+  if (b.dataset.op === 'fixit-item') { const v = $('fixPick')?.value; if (v) S.op('fixit-item', v); return; }
   if (b.dataset.op === 'want') { const t = ($('want')?.value || '').trim(); if (t.length < 3) { $('want')?.focus(); return; } S.op('design', t); return; }
   S.op(b.dataset.op); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target?.id === 'want') document.querySelector('[data-op="want"]')?.click(); });

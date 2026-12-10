@@ -226,7 +226,8 @@ function drawFaceAcc(t){
 }
 // try a costume on for a few seconds (from the costume studio), then back to what she's wearing
 B.on?.tryCostume?.(spec => { const id = '__try_' + spec.id; if (spec.layer) { LAYER.specs[id] = { ...spec.layer, id, dataUrl: spec.layerUrl }; delete LAYER.imgs[id]; } COSTUME.specs[id] = { ...spec, id, ...(spec.layer ? { layerTry: id } : {}) }; delete COSTUME.imgs[id]; COSTUME.tryOn = { id, until: now() + (spec.ms || 12000) }; act('jump'); show('Ta-da! How do I look? 🪞', { ms: 3000, force: true }); });
-B.on?.costumesChanged?.(() => { B.costumes?.().then(list => (list || []).forEach(c => { COSTUME.specs[c.id] = c; })); loadRemakes(); loadLayers(); });
+B.on?.costumesChanged?.(ch => { if (ch?.id) { delete LAYER.imgs[ch.id]; delete COSTUME.imgs[ch.id]; for (const k of Object.keys(TINT.cache)) if (k.startsWith(ch.id + '|')) delete TINT.cache[k]; }   // she fixed it: show the new picture now
+  B.costumes?.().then(list => (list || []).forEach(c => { COSTUME.specs[c.id] = c; })); loadRemakes(); loadLayers(); });
 B.on?.studioOffer?.(o => { S.mood = 'excited'; act('offer'); show(`<span class="tag q">🎨 costume studio</span><br>${o.mine ? `Your picture is ready: <b>${esc(o.name)}</b>! Check it before it goes in the blind boxes?` : o.name ? `I designed a new costume just for you: <b>${esc(o.name)}</b>! Check it before it goes in the blind boxes?` : 'I designed a <b>secret costume</b> just for you 🤫 It passed my checks. Approve it without peeking to keep the surprise?'}<div class="btns"><button data-studio="1">🎨 Show me</button><button class="alt" data-pet="later">Later</button></div>`, { stick: true, force: true }); });
 // ---------- merch layers: one shared body (costumes/base.png), merch drawn on top, so the character never changes ----------
 const LAYER = { specs: {}, imgs: {}, masks: {}, cut: {} };
@@ -725,8 +726,10 @@ function show(html, { ms, stick = false, force = false } = {}){
   if (!stick) hideT = setTimeout(hide, ms || 6000);
   return true;
 }
-function hide(){ if (sticky) return; keepUntil = 0; bubble.classList.remove('show'); tail.classList.remove('show'); }
-function forceHide(){ if (pending > 0) { clearTimeout(noteT); bubble.innerHTML = thinkingHTML; bubble.classList.add('show'); tail.classList.add('show'); sticky = true; return; } sticky = false; hide(); }
+// a bubble with answer buttons stays until she answers (or 2 minutes pass): timers and "nothing heard" never close it
+let choicesAt = 0; const openChoices = () => !!bubble.querySelector('.btns button[data-reply]') && bubble.classList.contains('show') && now() - choicesAt < 120000;
+function hide(force = false){ if (sticky || (!force && openChoices())) return; keepUntil = 0; bubble.classList.remove('show'); tail.classList.remove('show'); }
+function forceHide(){ choicesAt = 0; if (pending > 0) { clearTimeout(noteT); bubble.innerHTML = thinkingHTML; bubble.classList.add('show'); tail.classList.add('show'); sticky = true; return; } sticky = false; hide(); }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function typewrite(text, prefix = '', ms, force = false){
   if (show(prefix + '<span id="tw"></span>', { ms: ms || Math.max(5500, text.length * 75 + 2500), force }) === false) return false;
@@ -786,9 +789,9 @@ function say({ text, mood, action, silent, interim, welcome, answer, choices, pr
   if (proactive) {
     window.SCENES?.react({ text, scene, show: showList, fx }, '');
     const list = (choices && choices.length ? choices : ['Sure!', 'Not now']).slice(0, 3);
-    setTimeout(() => { if (!bubble.querySelector('#tw')) return;
-      bubble.insertAdjacentHTML('beforeend', `<div class="btns">${list.map((c, i) => `<button ${i === list.length - 1 && /not now|later|nope|no thanks|nanti|skip/i.test(c) ? 'class="alt" ' : ''}data-reply="${esc(c)}">${esc(c)}</button>`).join('')}</div>`);
-      sticky = true; clearTimeout(hideT); hideT = setTimeout(() => { sticky = false; hide(); }, 45000); }, 400);
+    setTimeout(() => { if (!bubble.querySelector('#tw') || bubble.querySelector('.btns')) return;   // once only (no doubled buttons)
+      choicesAt = now(); bubble.insertAdjacentHTML('beforeend', `<div class="btns">${list.map((c, i) => `<button ${i === list.length - 1 && /not now|later|nope|no thanks|nanti|skip/i.test(c) ? 'class="alt" ' : ''}data-reply="${esc(c)}">${esc(c)}</button>`).join('')}</div>`);
+      sticky = true; clearTimeout(hideT); hideT = setTimeout(() => { sticky = false; choicesAt = 0; hide(true); }, 120000); }, 400);
     if (now() - lastVoiceUse < 30 * 60000) convo = true;                 // you've been talking by voice: just answer out loud
   }
   if (extra) setTimeout(() => bubble.insertAdjacentHTML('beforeend', extra), 30);
@@ -796,9 +799,19 @@ function say({ text, mood, action, silent, interim, welcome, answer, choices, pr
   setTimeout(() => { if (!S.talking && S.mood !== 'sleepy') S.mood = 'happy'; }, 9000);
 }
 async function askMind(text, { spoken = false } = {}){
-  if (window.PRESENT_DEAF) return;                                 // presenting: nothing she or the audience says is a command
+  if (window.PRESENT_DEAF) return;
+  if (openChoices()) { const norm = v => String(v).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim(), said = norm(text);
+    const hit = [...bubble.querySelectorAll('.btns button[data-reply]')].find(b => { const l = norm(b.dataset.reply); return l && (said === l || (said.length > 3 && (said.includes(l) || (l.includes(said) && said.split(' ').length >= 2)))); });
+    if (hit) { uiLog('answer matched the button: ' + hit.dataset.reply); text = hit.dataset.reply; } choicesAt = 0; }                                 // presenting: nothing she or the audience says is a command
   if (S.asleep) { B.wakeMe?.(); undim(); S.asleep = false; S.slipT = 0; }
   if (!spoken) { followups = 0; convo = false; }
+  // light talk + a command at the end ("…blah blah. Play some radio."): the command wins, the light talk is skipped
+  // light talk + a command anywhere ("play the radio, I'm so tired" / "…blah. Here's a cookie. …"): the command runs, the light talk is skipped;
+  // a real question in the same breath is still answered after it
+  { const parts = String(text).split(/(?<=[.!?])\s+|,\s+(?:and\s+)?(?=(?:then|now|so|anyway|just|please|pls|can you|could you|let'?s|play|open|start|feed|present|turn|put|show|stop|pause|next|skip|lalu|terus|tolong|ayo)\b)|\s+(?:and then|then|lalu|terus)\s+/i).map(s => s.trim()).filter(Boolean);
+    if (parts.length > 1 && window.PET) for (let k = 0; k < parts.length; k++) { const c = parts[k].replace(/[.!,]+$/, '');
+      if (await PET.local(c, { spoken })) { const rest = parts.filter((_, j) => j !== k).filter(p => /\?\s*$|^(what|which|where|when|why|how|who|can you|could you|do you|is it|are you|apa|kenapa|bagaimana|berapa)\b/i.test(p));
+        uiLog?.('command found: "' + c + '", light talk skipped' + (rest.length ? '; then answering: ' + rest.join(' ') : '')); if (rest.length) setTimeout(() => askMind(rest.join(' '), { spoken }), 1500); return; } } }
   if (window.PET && await PET.local(text, { spoken })) return;
   convo = spoken; S.thinking = true; stopSpeaking();
   // it reacts to how you talk to it before the Mind even answers
@@ -817,7 +830,7 @@ async function askMind(text, { spoken = false } = {}){
   pending = Math.max(0, pending - 1); clearTimeout(noteT);
   S.thinking = pending > 0; sticky = false;
   if (!r) return hide();
-  say({ ...r, answer: !(r.late || r.error) }); window.PET?.chatted(r);   // only a real reply uses ElevenLabs; "still working" / errors use the free voice window.SCENES?.react(r, text);
+  say({ ...r, answer: !(r.late || r.error) }); window.PET?.chatted(r); if (r.andThen) setTimeout(() => askMind(r.andThen, { spoken }), 2500);   // a question she asked together with a command   // only a real reply uses ElevenLabs; "still working" / errors use the free voice window.SCENES?.react(r, text);
   for (const d of r.done || []){
     if (d.type === 'remind') { burst(['⏰'], 3); chipFlash('⏰ reminder set'); }
     if (d.type === 'event') { burst(['📅'], 3); chipFlash('📅 added to calendar'); }
@@ -830,6 +843,7 @@ function chipFlash(t){ chip.textContent = t; chip.classList.add('show'); setTime
 B.on.info(i => { INFO = i; window.ANN?.set(i.announce); if (i.handsfree !== undefined && i.handsfree !== HF.on) setHandsFree(i.handsfree); });
 B.on.announce?.(c => { INFO.announce = c; window.ANN?.set(c); });
 B.on.say(say);
+B.on.bubbleOnly?.(on => document.body.classList.toggle('bubble-only', !!on));
 // ---------- presentation: speak each line with lip-sync, tell main when it's done ----------
 async function presentSpeak(text, mood){
   stopSpeaking(); duck();
@@ -901,7 +915,7 @@ bubble.addEventListener('click', e => {
     else if (v === 'meeting') { HF.backAt = Number(b.dataset.until) || 0; HF.afterCall = true; chipFlash('👂 hands-free off until the meeting ends'); }
     else chipFlash('👂 hands-free off');
     return; }
-  if (b.dataset.reply) { const c = b.dataset.reply; convo = false; sticky = false;
+  if (b.dataset.reply) { const c = b.dataset.reply; convo = false; sticky = false; choicesAt = 0;
     if (/^(not now|later|maybe later|nope|no thanks|nah|nanti|nanti aja|skip|no)\b/i.test(c)) { B.initiativeFeedback?.('no'); hide(); S.mood = 'happy'; act('nod'); show('No worries! I\'ll be right here. 👍', { ms: 2200 }); }
     else { B.initiativeFeedback?.('yes'); askMind(c); }
     return; }
@@ -1106,10 +1120,16 @@ async function setHandsFree(on, { quiet = false } = {}){
 const TOP = () => cv.getBoundingClientRect().top + HEADROOM;      // canvas sits at the bottom of the window
 const overHead = (x, y) => { y -= TOP(); return (x - HX) ** 2 + (y - HY) ** 2 < (R + 22) ** 2 || (x > HX + 20 && x < HX + 125 && y > 20 && y < 110); };
 let hovering = false;
+// the minimize button: shows at the top-left of the head while she hovers; the buddy waits in the tray (or Ctrl+Alt+B)
+const minBtn = document.getElementById('minBtn');
+if (minBtn) { minBtn.addEventListener('mousedown', e => e.stopPropagation()); minBtn.addEventListener('click', e => { e.stopPropagation(); minBtn.classList.remove('show'); B.hideMe?.(); }); }
+function placeMin(show){ if (!minBtn) return; if (show) { minBtn.style.left = Math.round(HX - R * .82 - 12) + 'px'; minBtn.style.top = Math.round(TOP() + HY - R * .82 - 12) + 'px'; } minBtn.classList.toggle('show', !!show); }
 addEventListener('mousemove', e => {
   const onBox = window.PET?.boxHit?.(e.clientX, e.clientY - TOP()); document.body.style.cursor = onBox || overMic(e.clientX, e.clientY) ? 'pointer' : '';
-  const over = !!drag || overHead(e.clientX, e.clientY) || onBox || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
+  const onMin = minBtn?.classList.contains('show') && hit(minBtn, e);
+  const over = !!drag || overHead(e.clientX, e.clientY) || onBox || onMin || (bubble.classList.contains('show') && hit(bubble, e)) || askBox.style.display === 'block';
   if (over !== hovering) { hovering = over; B.hover(over); }
+  placeMin(!drag && (overHead(e.clientX, e.clientY) || onMin));
 });
 const hit = (el, e) => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
 let drag = null;
@@ -1154,7 +1174,7 @@ const dimTo = () => String(INFO.dreams !== false ? Math.max(.6, INFO.dimOpacity 
 function dimLater(){ clearTimeout(dimT); dimT = setTimeout(() => { if (S.asleep) document.body.style.opacity = dimTo(); }, (INFO.dimAfterMin ?? 2) * 60000); }
 function undim(){ clearTimeout(dimT); document.body.style.opacity = '1'; }
 addEventListener('mouseenter', () => { if (S.asleep) document.body.style.opacity = '.8'; });   // peek when you hover
-addEventListener('mouseleave', () => { if (S.asleep && document.body.style.opacity === '.8') document.body.style.opacity = dimTo(); });
+addEventListener('mouseleave', () => { placeMin(false); if (S.asleep && document.body.style.opacity === '.8') document.body.style.opacity = dimTo(); });
 
 // tell the app when you're busy with the buddy, so it doesn't pop in at a bad moment
 setInterval(() => {
